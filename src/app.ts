@@ -1,6 +1,8 @@
 import cors from 'cors';
 import express, { type Express } from 'express';
 import helmet from 'helmet';
+import type { AccessTokenVerifier } from './middleware/authenticate.js';
+import { CSRF_HEADER } from './middleware/requireCsrfHeader.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { notFoundHandler } from './middleware/notFound.js';
 import { REQUEST_ID_HEADER, requestContext } from './middleware/requestContext.js';
@@ -14,13 +16,19 @@ export interface AppDependencies {
   logger: Logger;
   corsOrigins: readonly string[];
   controllers: Controllers;
+  accessTokenVerifier: AccessTokenVerifier;
 }
 
 /**
  * Builds the Express application without starting it, so tests can drive it
  * with Supertest and fakes.
  */
-export function createApp({ logger, corsOrigins, controllers }: AppDependencies): Express {
+export function createApp({
+  logger,
+  corsOrigins,
+  controllers,
+  accessTokenVerifier,
+}: AppDependencies): Express {
   const app = express();
 
   app.disable('x-powered-by');
@@ -32,12 +40,19 @@ export function createApp({ logger, corsOrigins, controllers }: AppDependencies)
     cors({
       origin: [...corsOrigins],
       credentials: true,
+      allowedHeaders: [
+        'Content-Type',
+        'Authorization',
+        'Accept-Language',
+        CSRF_HEADER,
+        REQUEST_ID_HEADER,
+      ],
       exposedHeaders: [REQUEST_ID_HEADER],
     }),
   );
   app.use(express.json({ limit: '100kb' }));
 
-  app.use(API_PREFIX, apiRouter(controllers));
+  app.use(API_PREFIX, apiRouter(controllers, accessTokenVerifier));
 
   app.use(notFoundHandler);
   app.use(errorHandler(logger));
