@@ -38,7 +38,9 @@ export class InMemoryUserRepository implements UserRepository {
 
   async findCredentialsByEmail(email: string): Promise<UserCredentials | null> {
     const user = [...this.users.values()].find((u) => u.email === normalizeEmail(email));
-    return user ? { user: InMemoryUserRepository.strip(user), passwordHash: user.passwordHash } : null;
+    return user
+      ? { user: InMemoryUserRepository.strip(user), passwordHash: user.passwordHash }
+      : null;
   }
 
   async updateRole(id: string, role: Role): Promise<User | null> {

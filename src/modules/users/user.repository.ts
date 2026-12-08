@@ -1,5 +1,8 @@
 import type { Model, Types } from 'mongoose';
-import { isDuplicateKeyError, isObjectIdString } from '../../infrastructure/database/mongoErrors.js';
+import {
+  isDuplicateKeyError,
+  isObjectIdString,
+} from '../../infrastructure/database/mongoErrors.js';
 import { AppError, ErrorCode } from '../../shared/errors/index.js';
 import { UserModel, type UserDoc } from './user.model.js';
 import {

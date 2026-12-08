@@ -74,6 +74,8 @@ export class MongoConnection implements DatabaseHealthIndicator {
     const { logger } = this.options;
     mongoose.connection.on('connected', () => logger.info('MongoDB connected'));
     mongoose.connection.on('disconnected', () => logger.warn('MongoDB disconnected'));
-    mongoose.connection.on('error', (error: unknown) => logger.error({ err: error }, 'MongoDB error'));
+    mongoose.connection.on('error', (error: unknown) =>
+      logger.error({ err: error }, 'MongoDB error'),
+    );
   }
 }

@@ -37,7 +37,9 @@ const envSchema = z.object({
   COOKIE_SECURE: booleanFlag.optional(),
 });
 
-export type Env = Readonly<Omit<z.output<typeof envSchema>, 'COOKIE_SECURE'> & { COOKIE_SECURE: boolean }>;
+export type Env = Readonly<
+  Omit<z.output<typeof envSchema>, 'COOKIE_SECURE'> & { COOKIE_SECURE: boolean }
+>;
 
 export class EnvValidationError extends Error {
   constructor(readonly issues: readonly string[]) {

@@ -1,11 +1,7 @@
 import { z } from 'zod';
 import { SELF_SERVICE_ROLES } from '../users/user.types.js';
 
-const email = z
-  .string()
-  .trim()
-  .toLowerCase()
-  .pipe(z.email('Enter a valid email address').max(254));
+const email = z.string().trim().toLowerCase().pipe(z.email('Enter a valid email address').max(254));
 
 export const PASSWORD_MIN_LENGTH = 8;
 

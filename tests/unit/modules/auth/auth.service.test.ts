@@ -12,7 +12,12 @@ import {
 } from '../../../helpers/inMemoryRepositories.js';
 
 const CLIENT = { userAgent: 'vitest' };
-const ALICE = { email: 'alice@example.com', password: 'Passw0rd!', name: 'Alice', role: 'ATTENDEE' as const };
+const ALICE = {
+  email: 'alice@example.com',
+  password: 'Passw0rd!',
+  name: 'Alice',
+  role: 'ATTENDEE' as const,
+};
 
 async function codeOf(promise: Promise<unknown>): Promise<string | undefined> {
   try {
@@ -49,7 +54,11 @@ describe('AuthService', () => {
     it('creates the user with a hashed password and starts a session', async () => {
       const session = await service.register(ALICE, CLIENT);
 
-      expect(session.user).toMatchObject({ email: 'alice@example.com', name: 'Alice', role: 'ATTENDEE' });
+      expect(session.user).toMatchObject({
+        email: 'alice@example.com',
+        name: 'Alice',
+        role: 'ATTENDEE',
+      });
       expect(session.user).not.toHaveProperty('passwordHash');
       expect([...users.users.values()][0]?.passwordHash).toBe('fake$Passw0rd!');
       expect(service.verifyAccessToken(session.accessToken)).toEqual({
@@ -150,7 +159,10 @@ describe('AuthService', () => {
     });
 
     it('does not touch other sessions of the same user when reuse is detected', async () => {
-      const otherDevice = await service.login({ email: ALICE.email, password: ALICE.password }, CLIENT);
+      const otherDevice = await service.login(
+        { email: ALICE.email, password: ALICE.password },
+        CLIENT,
+      );
       await service.refresh(first.refreshToken, CLIENT);
       await codeOf(service.refresh(first.refreshToken, CLIENT));
 
@@ -171,7 +183,9 @@ describe('AuthService', () => {
     it('rejects expired refresh tokens with TOKEN_EXPIRED', async () => {
       clock.advanceSeconds(7 * 86_400);
 
-      expect(await codeOf(service.refresh(first.refreshToken, CLIENT))).toBe(ErrorCode.TOKEN_EXPIRED);
+      expect(await codeOf(service.refresh(first.refreshToken, CLIENT))).toBe(
+        ErrorCode.TOKEN_EXPIRED,
+      );
     });
 
     it('rejects missing and unknown tokens with TOKEN_INVALID', async () => {
@@ -182,7 +196,9 @@ describe('AuthService', () => {
     it('ends the session when the user no longer exists', async () => {
       users.users.clear();
 
-      expect(await codeOf(service.refresh(first.refreshToken, CLIENT))).toBe(ErrorCode.TOKEN_INVALID);
+      expect(await codeOf(service.refresh(first.refreshToken, CLIENT))).toBe(
+        ErrorCode.TOKEN_INVALID,
+      );
       expect(tokens.activeInFamily([...tokens.tokens.values()][0]?.familyId ?? '')).toHaveLength(0);
     });
 
@@ -239,9 +255,9 @@ describe('AuthService', () => {
       const session = await service.register(ALICE, CLIENT);
       clock.advanceSeconds(901 + 5);
 
-      expect(await codeOf(Promise.resolve().then(() => service.verifyAccessToken(session.accessToken)))).toBe(
-        ErrorCode.TOKEN_EXPIRED,
-      );
+      expect(
+        await codeOf(Promise.resolve().then(() => service.verifyAccessToken(session.accessToken))),
+      ).toBe(ErrorCode.TOKEN_EXPIRED);
     });
   });
 });

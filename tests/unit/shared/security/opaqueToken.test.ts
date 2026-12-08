@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { generateOpaqueToken, hashOpaqueToken } from '../../../../src/shared/security/opaqueToken.js';
+import {
+  generateOpaqueToken,
+  hashOpaqueToken,
+} from '../../../../src/shared/security/opaqueToken.js';
 
 describe('opaque tokens', () => {
   it('generates unique, cookie-safe tokens with 256 bits of entropy', () => {

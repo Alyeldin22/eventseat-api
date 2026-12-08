@@ -61,14 +61,21 @@ export class ScryptPasswordHasher implements PasswordHasher {
       return false;
     }
     const { N, r, p, salt, key } = parsed;
-    const candidate = await deriveKey(plain, salt, key.length, { N, r, p, maxmem: this.maxmem(N, r) });
+    const candidate = await deriveKey(plain, salt, key.length, {
+      N,
+      r,
+      p,
+      maxmem: this.maxmem(N, r),
+    });
     return candidate.length === key.length && timingSafeEqual(candidate, key);
   }
 
   /** True when a stored hash was made with weaker parameters than today's. */
   needsRehash(stored: string): boolean {
     const parsed = ScryptPasswordHasher.parse(stored);
-    return !parsed || parsed.N < this.params.N || parsed.r < this.params.r || parsed.p < this.params.p;
+    return (
+      !parsed || parsed.N < this.params.N || parsed.r < this.params.r || parsed.p < this.params.p
+    );
   }
 
   private maxmem(N: number, r: number): number {
@@ -90,6 +97,12 @@ export class ScryptPasswordHasher implements PasswordHasher {
     if (![N, r, p].every((value) => Number.isInteger(value) && value > 0) || !saltRaw || !keyRaw) {
       return undefined;
     }
-    return { N, r, p, salt: Buffer.from(saltRaw, 'base64url'), key: Buffer.from(keyRaw, 'base64url') };
+    return {
+      N,
+      r,
+      p,
+      salt: Buffer.from(saltRaw, 'base64url'),
+      key: Buffer.from(keyRaw, 'base64url'),
+    };
   }
 }

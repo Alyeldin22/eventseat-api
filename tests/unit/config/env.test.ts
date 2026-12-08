@@ -32,9 +32,9 @@ describe('loadEnv', () => {
   });
 
   it('accepts mongodb+srv connection strings', () => {
-    expect(loadEnv({ ...validEnv, MONGODB_URI: 'mongodb+srv://cluster.example.net/db' }).MONGODB_URI).toContain(
-      'mongodb+srv',
-    );
+    expect(
+      loadEnv({ ...validEnv, MONGODB_URI: 'mongodb+srv://cluster.example.net/db' }).MONGODB_URI,
+    ).toContain('mongodb+srv');
   });
 
   it('returns a frozen object', () => {
@@ -65,14 +65,14 @@ describe('loadEnv', () => {
 
   it('makes cookies secure by default in production', () => {
     expect(loadEnv({ ...validEnv, NODE_ENV: 'production' }).COOKIE_SECURE).toBe(true);
-    expect(loadEnv({ ...validEnv, NODE_ENV: 'production', COOKIE_SECURE: 'false' }).COOKIE_SECURE).toBe(
-      false,
-    );
+    expect(
+      loadEnv({ ...validEnv, NODE_ENV: 'production', COOKIE_SECURE: 'false' }).COOKIE_SECURE,
+    ).toBe(false);
   });
 
   it('refuses SameSite=None cookies that are not secure', () => {
-    expect(() => loadEnv({ ...validEnv, COOKIE_SAME_SITE: 'none', COOKIE_SECURE: 'false' })).toThrow(
-      /COOKIE_SECURE/,
-    );
+    expect(() =>
+      loadEnv({ ...validEnv, COOKIE_SAME_SITE: 'none', COOKIE_SECURE: 'false' }),
+    ).toThrow(/COOKIE_SECURE/);
   });
 });

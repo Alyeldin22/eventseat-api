@@ -12,7 +12,14 @@ export interface UserDoc {
 
 const userSchema = new Schema<UserDoc>(
   {
-    email: { type: String, required: true, unique: true, lowercase: true, trim: true, maxlength: 254 },
+    email: {
+      type: String,
+      required: true,
+      unique: true,
+      lowercase: true,
+      trim: true,
+      maxlength: 254,
+    },
     name: { type: String, required: true, trim: true, maxlength: 100 },
     role: { type: String, enum: [...ROLES], required: true, default: Role.ATTENDEE },
     // Never returned unless a query asks for it explicitly with select('+passwordHash').

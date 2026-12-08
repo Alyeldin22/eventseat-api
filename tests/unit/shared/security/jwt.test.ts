@@ -21,9 +21,16 @@ function codeOf(fn: () => unknown): string | undefined {
   }
 }
 
-function resign(token: string, mutate: (payload: Record<string, unknown>) => void, secret = SECRET) {
+function resign(
+  token: string,
+  mutate: (payload: Record<string, unknown>) => void,
+  secret = SECRET,
+) {
   const [header = '', payload = ''] = token.split('.');
-  const claims = JSON.parse(Buffer.from(payload, 'base64url').toString()) as Record<string, unknown>;
+  const claims = JSON.parse(Buffer.from(payload, 'base64url').toString()) as Record<
+    string,
+    unknown
+  >;
   mutate(claims);
   const body = Buffer.from(JSON.stringify(claims)).toString('base64url');
   const sig = createHmac('sha256', secret).update(`${header}.${body}`).digest('base64url');
@@ -80,7 +87,11 @@ describe('JwtService', () => {
 
   it('rejects tokens signed with another secret', () => {
     const { jwt } = setup();
-    const token = resign(jwt.sign('u', {}, 60), () => undefined, 'another-secret-another-secret-123');
+    const token = resign(
+      jwt.sign('u', {}, 60),
+      () => undefined,
+      'another-secret-another-secret-123',
+    );
 
     expect(codeOf(() => jwt.verify(token))).toBe(ErrorCode.TOKEN_INVALID);
   });

@@ -15,9 +15,7 @@ export function requireRole(...allowed: readonly [Role, ...Role[]]): RequestHand
       return;
     }
     if (!roles.has(auth.role)) {
-      next(
-        AppError.forbidden(`This action requires one of these roles: ${[...roles].join(', ')}`),
-      );
+      next(AppError.forbidden(`This action requires one of these roles: ${[...roles].join(', ')}`));
       return;
     }
     next();
