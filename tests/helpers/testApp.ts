@@ -8,6 +8,7 @@ import { UserController } from '../../src/modules/users/user.controller.js';
 import { UserService } from '../../src/modules/users/user.service.js';
 import { createLogger } from '../../src/shared/logger/logger.js';
 import { JwtService } from '../../src/shared/security/jwt.js';
+import { SlidingWindowRateLimiter } from '../../src/shared/security/rateLimiter.js';
 import { FakeDatabase, MutableClock, fixedClock } from './fakes.js';
 import {
   FakePasswordHasher,
@@ -26,7 +27,7 @@ export interface TestApp {
 }
 
 /** Builds the real Express app wired with in-memory fakes. */
-export function buildTestApp(): TestApp {
+export function buildTestApp(options: { loginLimit?: number } = {}): TestApp {
   const database = new FakeDatabase();
   const users = new InMemoryUserRepository();
   const refreshTokens = new InMemoryRefreshTokenRepository();
@@ -50,6 +51,10 @@ export function buildTestApp(): TestApp {
     logger: createLogger({ level: 'silent', pretty: false }),
     corsOrigins: ['http://localhost:4200'],
     accessTokenVerifier: authService,
+    authRateLimiters: {
+      login: new SlidingWindowRateLimiter(options.loginLimit ?? 1_000, 60_000, clock),
+      register: new SlidingWindowRateLimiter(1_000, 60_000, clock),
+    },
     controllers: {
       health: new HealthController(healthService),
       auth: new AuthController(authService, {

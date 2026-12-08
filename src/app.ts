@@ -6,6 +6,7 @@ import { CSRF_HEADER } from './middleware/requireCsrfHeader.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { notFoundHandler } from './middleware/notFound.js';
 import { REQUEST_ID_HEADER, requestContext } from './middleware/requestContext.js';
+import type { AuthRateLimiters } from './modules/auth/auth.routes.js';
 import { apiRouter, type Controllers } from './routes.js';
 import type { Logger } from './shared/logger/logger.js';
 
@@ -17,6 +18,7 @@ export interface AppDependencies {
   corsOrigins: readonly string[];
   controllers: Controllers;
   accessTokenVerifier: AccessTokenVerifier;
+  authRateLimiters: AuthRateLimiters;
 }
 
 /**
@@ -28,6 +30,7 @@ export function createApp({
   corsOrigins,
   controllers,
   accessTokenVerifier,
+  authRateLimiters,
 }: AppDependencies): Express {
   const app = express();
 
@@ -52,7 +55,7 @@ export function createApp({
   );
   app.use(express.json({ limit: '100kb' }));
 
-  app.use(API_PREFIX, apiRouter(controllers, accessTokenVerifier));
+  app.use(API_PREFIX, apiRouter(controllers, accessTokenVerifier, authRateLimiters));
 
   app.use(notFoundHandler);
   app.use(errorHandler(logger));

@@ -227,3 +227,18 @@ describe('Auth API', () => {
     });
   });
 });
+
+describe('Auth API rate limiting', () => {
+  it('returns 429 TOO_MANY_REQUESTS with Retry-After once the login limit is hit', async () => {
+    const { app } = buildTestApp({ loginLimit: 2 });
+    const attempt = () =>
+      request(app).post(`${AUTH}/login`).send({ email: 'x@example.com', password: 'wrong' });
+
+    await attempt().expect(401);
+    await attempt().expect(401);
+    const res = await attempt().expect(429);
+
+    expect(res.body.error.code).toBe('TOO_MANY_REQUESTS');
+    expect(Number(res.headers['retry-after'])).toBeGreaterThan(0);
+  });
+});

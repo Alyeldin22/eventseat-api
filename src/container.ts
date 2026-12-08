@@ -11,10 +11,12 @@ import { MongoUserRepository } from './modules/users/user.repository.js';
 import { UserService } from './modules/users/user.service.js';
 import { createLogger } from './shared/logger/logger.js';
 import { JwtService } from './shared/security/jwt.js';
+import { SlidingWindowRateLimiter } from './shared/security/rateLimiter.js';
 import { ScryptPasswordHasher } from './shared/security/passwordHasher.js';
 import { systemClock } from './shared/time/clock.js';
 
 export const REFRESH_COOKIE_NAME = 'es_refresh';
+const MINUTE_MS = 60_000;
 
 export interface Container extends AppDependencies {
   env: Env;
@@ -66,6 +68,10 @@ export function createContainer(env: Env): Container {
     database,
     corsOrigins: env.CORS_ORIGINS,
     accessTokenVerifier: authService,
+    authRateLimiters: {
+      login: new SlidingWindowRateLimiter(10, 15 * MINUTE_MS, systemClock),
+      register: new SlidingWindowRateLimiter(5, 60 * MINUTE_MS, systemClock),
+    },
     controllers: {
       health: new HealthController(healthService),
       auth: new AuthController(authService, {
