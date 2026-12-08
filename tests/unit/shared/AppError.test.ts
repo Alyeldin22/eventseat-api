@@ -39,4 +39,16 @@ describe('AppError', () => {
     expect(AppError.isAppError(new Error('x'))).toBe(false);
     expect(AppError.isAppError('x')).toBe(false);
   });
+
+  it('uses 401 for every authentication failure and 409 for a taken email', () => {
+    for (const code of [
+      ErrorCode.INVALID_CREDENTIALS,
+      ErrorCode.TOKEN_EXPIRED,
+      ErrorCode.TOKEN_INVALID,
+      ErrorCode.REFRESH_TOKEN_REUSED,
+    ]) {
+      expect(new AppError(code, 'x').statusCode).toBe(401);
+    }
+    expect(new AppError(ErrorCode.EMAIL_TAKEN, 'x').statusCode).toBe(409);
+  });
 });
