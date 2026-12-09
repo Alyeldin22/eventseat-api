@@ -1,7 +1,7 @@
 import express, { type Express } from 'express';
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
-import { authenticate } from '../../../src/middleware/authenticate.js';
+import { authenticate, optionalAuthenticate } from '../../../src/middleware/authenticate.js';
 import { errorHandler } from '../../../src/middleware/errorHandler.js';
 import { rateLimiter } from '../../../src/middleware/rateLimit.js';
 import { requireRole } from '../../../src/middleware/requireRole.js';
@@ -16,6 +16,9 @@ function app(): Express {
   const a = express();
   a.get('/me', authenticate(tokens), (_req, res) => {
     res.json(res.locals.auth);
+  });
+  a.get('/maybe', optionalAuthenticate(tokens), (_req, res) => {
+    res.json({ auth: res.locals.auth ?? null });
   });
   a.get('/admin', authenticate(tokens), requireRole('ADMIN'), (_req, res) => {
     res.json({ ok: true });
@@ -98,5 +101,27 @@ describe('rateLimiter', () => {
     expect(res.status).toBe(429);
     expect(res.body.error.code).toBe('TOO_MANY_REQUESTS');
     expect(res.headers).toHaveProperty('ratelimit-policy');
+  });
+});
+
+describe('optionalAuthenticate', () => {
+  it('lets anonymous requests through', async () => {
+    const res = await request(app()).get('/maybe');
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ auth: null });
+  });
+
+  it('identifies callers that send a valid token', async () => {
+    const res = await request(app()).get('/maybe').set('Authorization', bearer('ORGANIZER'));
+
+    expect(res.body).toEqual({ auth: { userId: 'user-1', role: 'ORGANIZER' } });
+  });
+
+  it('still rejects a bad token so the client can refresh', async () => {
+    const res = await request(app()).get('/maybe').set('Authorization', 'Bearer nope');
+
+    expect(res.status).toBe(401);
+    expect(res.body.error.code).toBe('INVALID_TOKEN');
   });
 });

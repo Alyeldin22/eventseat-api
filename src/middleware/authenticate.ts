@@ -25,3 +25,19 @@ export function authenticate(verifier: AccessTokenVerifier): RequestHandler {
     }
   };
 }
+
+/**
+ * Like `authenticate`, but anonymous requests pass through. A token that is
+ * present must still be valid, so an expired one triggers the client's refresh
+ * instead of silently downgrading the caller to anonymous.
+ */
+export function optionalAuthenticate(verifier: AccessTokenVerifier): RequestHandler {
+  const required = authenticate(verifier);
+  return (req, res, next) => {
+    if (!req.get('authorization')) {
+      next();
+      return;
+    }
+    required(req, res, next);
+  };
+}
