@@ -1,20 +1,35 @@
 import type { Express } from 'express';
 import { createApp } from '../../src/app.js';
-import { authenticate } from '../../src/middleware/authenticate.js';
+import { LruCache } from '../../src/algorithms/lruCache.js';
+import { authenticate, optionalAuthenticate } from '../../src/middleware/authenticate.js';
 import { rateLimiter } from '../../src/middleware/rateLimit.js';
 import { AuthController } from '../../src/modules/auth/auth.controller.js';
+import { EventController } from '../../src/modules/events/event.controller.js';
+import { EventService } from '../../src/modules/events/event.service.js';
+import type { EventDetails } from '../../src/modules/events/event.types.js';
 import { HealthController } from '../../src/modules/health/health.controller.js';
 import { HealthService } from '../../src/modules/health/health.service.js';
 import { UserController } from '../../src/modules/users/user.controller.js';
 import { UserService } from '../../src/modules/users/user.service.js';
+import { SeatLayoutFactory } from '../../src/modules/venues/layouts/SeatLayoutFactory.js';
+import { VenueController } from '../../src/modules/venues/venue.controller.js';
+import { VenueService } from '../../src/modules/venues/venue.service.js';
 import { createLogger } from '../../src/shared/logger/logger.js';
 import { type AuthFixture, buildAuthFixture } from './auth.js';
+import { InMemoryEventRepository, InMemoryVenueRepository } from './catalogFakes.js';
 import { FakeDatabase, fixedClock } from './fakes.js';
 
 export interface TestApp {
   app: Express;
   database: FakeDatabase;
   auth: AuthFixture;
+  catalog: CatalogFixture;
+}
+
+export interface CatalogFixture {
+  venues: InMemoryVenueRepository;
+  events: InMemoryEventRepository;
+  cache: LruCache<string, EventDetails>;
 }
 
 export interface TestAppOptions {
@@ -26,6 +41,11 @@ export function buildTestApp(options: TestAppOptions = {}): TestApp {
   const database = new FakeDatabase();
   const healthService = new HealthService(database, fixedClock(), 50);
   const auth = buildAuthFixture();
+  const catalog: CatalogFixture = {
+    venues: new InMemoryVenueRepository(),
+    events: new InMemoryEventRepository(),
+    cache: new LruCache<string, EventDetails>({ capacity: 50 }),
+  };
   const app = createApp({
     logger: createLogger({ level: 'silent', pretty: false }),
     corsOrigins: ['http://localhost:4200'],
@@ -37,14 +57,21 @@ export function buildTestApp(options: TestAppOptions = {}): TestApp {
         path: '/api/v1/auth',
       }),
       users: new UserController(new UserService(auth.users)),
+      venues: new VenueController(
+        new VenueService(catalog.venues, new SeatLayoutFactory(), catalog.events),
+      ),
+      events: new EventController(
+        new EventService(catalog.events, catalog.venues, auth.clock, catalog.cache),
+      ),
     },
     guards: {
       authenticate: authenticate(auth.accessTokens),
+      optionalAuthenticate: optionalAuthenticate(auth.accessTokens),
       credentialRateLimit: rateLimiter({
         windowMs: 60_000,
         limit: options.credentialRateLimit ?? 1_000,
       }),
     },
   });
-  return { app, database, auth };
+  return { app, database, auth, catalog };
 }

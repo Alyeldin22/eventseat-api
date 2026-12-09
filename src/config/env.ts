@@ -31,6 +31,8 @@ const envSchema = z.object({
     .transform((value) => (value === undefined ? undefined : value === 'true')),
   COOKIE_SAME_SITE: z.enum(['strict', 'lax', 'none']).default('strict'),
   AUTH_RATE_LIMIT_PER_15_MIN: z.coerce.number().int().min(1).default(20),
+  EVENT_CACHE_SIZE: z.coerce.number().int().min(1).max(100_000).default(500),
+  EVENT_CACHE_TTL_SECONDS: z.coerce.number().int().min(1).max(86_400).default(60),
 });
 
 export type Env = Readonly<z.output<typeof envSchema>>;
