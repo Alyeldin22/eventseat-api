@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { EnvValidationError, loadEnv } from '../../../src/config/env.js';
 
-const validEnv = { MONGODB_URI: 'mongodb://localhost:27017/eventseat' };
+const SECRET = 'x'.repeat(32);
+const validEnv = { MONGODB_URI: 'mongodb://localhost:27017/eventseat', JWT_ACCESS_SECRET: SECRET };
 
 describe('loadEnv', () => {
   it('applies defaults for optional variables', () => {
@@ -12,7 +13,22 @@ describe('loadEnv', () => {
       PORT: 4000,
       LOG_LEVEL: 'info',
       CORS_ORIGINS: ['http://localhost:4200'],
+      ACCESS_TOKEN_TTL_SECONDS: 900,
+      REFRESH_TOKEN_TTL_DAYS: 7,
+      COOKIE_SAME_SITE: 'strict',
     });
+    expect(env.COOKIE_SECURE).toBeUndefined();
+  });
+
+  it('parses COOKIE_SECURE as a boolean', () => {
+    expect(loadEnv({ ...validEnv, COOKIE_SECURE: 'true' }).COOKIE_SECURE).toBe(true);
+    expect(loadEnv({ ...validEnv, COOKIE_SECURE: 'false' }).COOKIE_SECURE).toBe(false);
+  });
+
+  it('rejects a short JWT secret', () => {
+    expect(() => loadEnv({ ...validEnv, JWT_ACCESS_SECRET: 'too-short' })).toThrow(
+      /JWT_ACCESS_SECRET must be at least 32 characters/,
+    );
   });
 
   it('coerces the port and splits CORS origins', () => {
@@ -27,9 +43,9 @@ describe('loadEnv', () => {
   });
 
   it('accepts mongodb+srv connection strings', () => {
-    expect(loadEnv({ MONGODB_URI: 'mongodb+srv://cluster.example.net/db' }).MONGODB_URI).toContain(
-      'mongodb+srv',
-    );
+    expect(
+      loadEnv({ ...validEnv, MONGODB_URI: 'mongodb+srv://cluster.example.net/db' }).MONGODB_URI,
+    ).toContain('mongodb+srv');
   });
 
   it('returns a frozen object', () => {
@@ -38,7 +54,12 @@ describe('loadEnv', () => {
 
   it('reports every invalid variable at once', () => {
     try {
-      loadEnv({ MONGODB_URI: 'postgres://nope', PORT: 'abc', NODE_ENV: 'staging' });
+      loadEnv({
+        MONGODB_URI: 'postgres://nope',
+        PORT: 'abc',
+        NODE_ENV: 'staging',
+        JWT_ACCESS_SECRET: SECRET,
+      });
       expect.unreachable('loadEnv should throw');
     } catch (error) {
       expect(error).toBeInstanceOf(EnvValidationError);

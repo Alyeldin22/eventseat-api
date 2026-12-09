@@ -18,6 +18,19 @@ const envSchema = z.object({
         .map((origin) => origin.trim())
         .filter((origin) => origin.length > 0),
     ),
+  JWT_ACCESS_SECRET: z
+    .string({ error: 'JWT_ACCESS_SECRET is required' })
+    .min(32, 'JWT_ACCESS_SECRET must be at least 32 characters'),
+  JWT_ISSUER: z.string().min(1).default('eventseat-api'),
+  JWT_AUDIENCE: z.string().min(1).default('eventseat-web'),
+  ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().min(60).max(3_600).default(900),
+  REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(7),
+  COOKIE_SECURE: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((value) => (value === undefined ? undefined : value === 'true')),
+  COOKIE_SAME_SITE: z.enum(['strict', 'lax', 'none']).default('strict'),
+  AUTH_RATE_LIMIT_PER_15_MIN: z.coerce.number().int().min(1).default(20),
 });
 
 export type Env = Readonly<z.output<typeof envSchema>>;

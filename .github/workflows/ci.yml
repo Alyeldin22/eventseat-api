@@ -34,6 +34,7 @@ jobs:
       NODE_ENV: test
       MONGODB_URI: mongodb://localhost:27017/eventseat-test
       LOG_LEVEL: silent
+      JWT_ACCESS_SECRET: ci-only-secret-that-is-at-least-32-characters-long
 
     steps:
       - uses: actions/checkout@v4
