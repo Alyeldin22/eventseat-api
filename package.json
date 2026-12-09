@@ -21,7 +21,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "prepare": "husky"
+    "prepare": "husky",
+    "seed:admin": "tsx src/scripts/seedAdmin.ts"
   },
   "lint-staged": {
     "*.ts": [
