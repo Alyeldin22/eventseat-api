@@ -2,7 +2,7 @@ import mongoose from 'mongoose';
 import type { DatabaseHealthIndicator } from '../../modules/health/health.types.js';
 import type { Logger } from '../../shared/logger/logger.js';
 
-const CONNECTED = 1;
+const { connected: CONNECTED, disconnected: DISCONNECTED } = mongoose.ConnectionStates;
 
 export interface MongoConnectionOptions {
   uri: string;
@@ -46,7 +46,7 @@ export class MongoConnection implements DatabaseHealthIndicator {
   }
 
   async disconnect(): Promise<void> {
-    if (mongoose.connection.readyState !== 0) {
+    if (mongoose.connection.readyState !== DISCONNECTED) {
       await mongoose.disconnect();
     }
   }
@@ -74,6 +74,8 @@ export class MongoConnection implements DatabaseHealthIndicator {
     const { logger } = this.options;
     mongoose.connection.on('connected', () => logger.info('MongoDB connected'));
     mongoose.connection.on('disconnected', () => logger.warn('MongoDB disconnected'));
-    mongoose.connection.on('error', (error: unknown) => logger.error({ err: error }, 'MongoDB error'));
+    mongoose.connection.on('error', (error: unknown) =>
+      logger.error({ err: error }, 'MongoDB error'),
+    );
   }
 }
