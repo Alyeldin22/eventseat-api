@@ -28,6 +28,12 @@ Create the first admin (idempotent; promotes the account if it already exists):
 ADMIN_EMAIL=admin@example.com ADMIN_PASSWORD='ChangeMe123' npm run seed:admin
 ```
 
+Load demo venues and events (idempotent; signs in as `organizer@eventseat.dev` unless `DEMO_ORGANIZER_EMAIL` is set):
+
+```bash
+DEMO_ORGANIZER_PASSWORD='Organizer123' npm run seed:demo
+```
+
 ## Scripts
 
 | Script                               | What it does                                                              |
@@ -37,6 +43,7 @@ ADMIN_EMAIL=admin@example.com ADMIN_PASSWORD='ChangeMe123' npm run seed:admin
 | `npm run lint` / `npm run typecheck` | ESLint (type-aware) / `tsc --noEmit`                                      |
 | `npm test` / `npm run test:coverage` | Vitest unit + integration tests                                           |
 | `npm run seed:admin`                 | Create or promote the admin account from `ADMIN_EMAIL` / `ADMIN_PASSWORD` |
+| `npm run seed:demo`                  | Demo organizer, three venues (theatre, stadium, flat) and sample events   |
 
 ## API conventions
 
@@ -45,16 +52,30 @@ ADMIN_EMAIL=admin@example.com ADMIN_PASSWORD='ChangeMe123' npm run seed:admin
 - Error: `{ "success": false, "error": { "code": "VALIDATION_ERROR", "message": "...", "details"?: ..., "requestId"?: "..." } }`
 - Every response carries an `x-request-id` header.
 
-| Endpoint                       | Description                                                            |
-| ------------------------------ | ---------------------------------------------------------------------- |
-| `GET /api/v1/health/live`      | Liveness                                                               |
-| `GET /api/v1/health/ready`     | Readiness (MongoDB ping); `503` when not ready                         |
-| `POST /api/v1/auth/register`   | Create an `ATTENDEE` or `ORGANIZER` account and sign in (rate limited) |
-| `POST /api/v1/auth/login`      | Sign in (rate limited)                                                 |
-| `POST /api/v1/auth/refresh`    | Rotate the refresh cookie, get a new access token                      |
-| `POST /api/v1/auth/logout`     | Revoke the session and clear the cookie                                |
-| `GET /api/v1/auth/me`          | Current user (Bearer token)                                            |
-| `PATCH /api/v1/users/:id/role` | Change a user's role (`ADMIN` only)                                    |
+| Endpoint                                     | Description                                                                                           |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/health/live`                    | Liveness                                                                                              |
+| `GET /api/v1/health/ready`                   | Readiness (MongoDB ping); `503` when not ready                                                        |
+| `POST /api/v1/auth/register`                 | Create an `ATTENDEE` or `ORGANIZER` account and sign in (rate limited)                                |
+| `POST /api/v1/auth/login`                    | Sign in (rate limited)                                                                                |
+| `POST /api/v1/auth/refresh`                  | Rotate the refresh cookie, get a new access token                                                     |
+| `POST /api/v1/auth/logout`                   | Revoke the session and clear the cookie                                                               |
+| `GET /api/v1/auth/me`                        | Current user (Bearer token)                                                                           |
+| `PATCH /api/v1/users/:id/role`               | Change a user's role (`ADMIN` only)                                                                   |
+| `GET /api/v1/venues`                         | Venue summaries (`q`, `city`, `mine=true`, `page`, `limit`)                                           |
+| `GET /api/v1/venues/:id`                     | Venue with its full seat map                                                                          |
+| `POST /api/v1/venues`                        | Create a venue; the seat map is generated from `layout` (organizer)                                   |
+| `POST /api/v1/venues/preview`                | Generate a layout without saving it (organizer)                                                       |
+| `DELETE /api/v1/venues/:id`                  | Delete an unused venue (owner or admin)                                                               |
+| `GET /api/v1/events`                         | Published upcoming events: `q`, `category`, `city`, `from`, `to`, `maxPrice`, `sort`, `page`, `limit` |
+| `GET /api/v1/events/mine`                    | The organizer's own events in every status (`status`, `q`, paging)                                    |
+| `GET /api/v1/events/:id`                     | Event + seat map (LRU cached); drafts only for their organizer/admins                                 |
+| `POST /api/v1/events`                        | Create an event as a draft or published (organizer)                                                   |
+| `PATCH /api/v1/events/:id`                   | Edit an event (owner or admin)                                                                        |
+| `POST /api/v1/events/:id/publish` / `cancel` | Status changes: `DRAFT → PUBLISHED → CANCELLED`                                                       |
+| `DELETE /api/v1/events/:id`                  | Delete a draft                                                                                        |
+
+List endpoints return `meta.pagination: { page, limit, total, totalPages }`. Prices are integers in minor units (piastres/cents).
 
 ## Authentication
 
@@ -63,6 +84,13 @@ ADMIN_EMAIL=admin@example.com ADMIN_PASSWORD='ChangeMe123' npm run seed:admin
 - **Rotation with reuse detection**: every refresh revokes the presented token and issues a new one in the same _family_. Presenting an already-rotated token revokes the whole family (`REFRESH_TOKEN_REUSED`), so a stolen token stops working for both parties. The revoke is a single conditional update, so two parallel refreshes with one token cannot both succeed.
 - **Passwords**: scrypt (Node built-in) with a per-password salt in a self-describing `scrypt$N$r$p$salt$hash` format; login spends the same time whether or not the email exists.
 - **Roles**: `ADMIN`, `ORGANIZER`, `ATTENDEE`; `requireRole(...)` middleware after `authenticate`. Visitors can't sign themselves up as `ADMIN`, and admins can't change their own role.
+
+## Venues and events
+
+- **Seat maps from a Factory**: a venue is created from a small layout config (`THEATER`, `STADIUM` or `FLAT`); `SeatLayoutFactory` picks the matching builder, which generates sections, rows, seats, seat categories (Standard / Premium / VIP / Accessible) and map coordinates. Capacity is capped so a venue document stays small.
+- **No double-booked venues**: creating or moving an event checks for an overlapping, non-cancelled event at the same venue (`EVENT_SCHEDULE_CONFLICT`); back-to-back events are fine.
+- **Hot reads from an LRU cache**: event pages (event + full seat map) are cached in an O(1) LRU cache with a TTL (`EVENT_CACHE_SIZE`, `EVENT_CACHE_TTL_SECONDS`) and invalidated on every write.
+- **Search and pagination**: case-insensitive search over title, tags, venue and city (user input is regex-escaped), category / city / date / price filters, five sort orders, `page` + `limit` with totals.
 
 ## Architecture
 
@@ -74,7 +102,8 @@ src/
   infrastructure/   MongoDB connection (Singleton)
   middleware/       request context, auth, role guard, rate limit, 404, error handler
   modules/<feature> routes · controller · service · repository · types · persistence/
-  scripts/          one-off CLI scripts (seed:admin)
+  algorithms/       pure data structures and algorithms (LRU cache, ...)
+  scripts/          one-off CLI scripts (seed:admin, seed:demo)
   shared/           errors, http envelope + validation, logger, time, utils
   app.ts            Express app factory
   container.ts      composition root
