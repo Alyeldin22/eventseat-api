@@ -1,10 +1,11 @@
+import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express, { type Express } from 'express';
 import helmet from 'helmet';
 import { errorHandler } from './middleware/errorHandler.js';
 import { notFoundHandler } from './middleware/notFound.js';
 import { REQUEST_ID_HEADER, requestContext } from './middleware/requestContext.js';
-import { apiRouter, type Controllers } from './routes.js';
+import { apiRouter, type Controllers, type Guards } from './routes.js';
 import type { Logger } from './shared/logger/logger.js';
 
 export const API_PREFIX = '/api/v1';
@@ -14,13 +15,14 @@ export interface AppDependencies {
   logger: Logger;
   corsOrigins: readonly string[];
   controllers: Controllers;
+  guards: Guards;
 }
 
 /**
  * Builds the Express application without starting it, so tests can drive it
  * with Supertest and fakes.
  */
-export function createApp({ logger, corsOrigins, controllers }: AppDependencies): Express {
+export function createApp({ logger, corsOrigins, controllers, guards }: AppDependencies): Express {
   const app = express();
 
   app.disable('x-powered-by');
@@ -36,8 +38,9 @@ export function createApp({ logger, corsOrigins, controllers }: AppDependencies)
     }),
   );
   app.use(express.json({ limit: '100kb' }));
+  app.use(cookieParser());
 
-  app.use(API_PREFIX, apiRouter(controllers));
+  app.use(API_PREFIX, apiRouter(controllers, guards));
 
   app.use(notFoundHandler);
   app.use(errorHandler(logger));
