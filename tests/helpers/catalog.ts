@@ -72,3 +72,9 @@ export function buildCatalog(): CatalogServices {
     eventService: new EventService(events, venues, clock, cache),
   };
 }
+
+export const HOLD_POLICY = {
+  holdTtlMs: 10 * 60 * 1_000,
+  maxSeatsPerHold: 6,
+  cancellationCutoffMs: 24 * 60 * 60 * 1_000,
+};
