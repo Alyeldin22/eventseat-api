@@ -1,4 +1,6 @@
 import { type RequestHandler, Router } from 'express';
+import type { BookingController } from './modules/bookings/booking.controller.js';
+import { bookingRoutes } from './modules/bookings/booking.routes.js';
 import type { AuthController } from './modules/auth/auth.controller.js';
 import { authRoutes } from './modules/auth/auth.routes.js';
 import type { EventController } from './modules/events/event.controller.js';
@@ -16,6 +18,7 @@ export interface Controllers {
   users: UserController;
   venues: VenueController;
   events: EventController;
+  bookings: BookingController;
 }
 
 export interface Guards {
@@ -34,6 +37,8 @@ export function apiRouter(controllers: Controllers, guards: Guards): Router {
   router.use('/auth', authRoutes(controllers.auth, guards));
   router.use('/users', userRoutes(controllers.users, guards.authenticate));
   router.use('/venues', venueRoutes(controllers.venues, guards));
+  router.get('/events/:id/seats', guards.optionalAuthenticate, controllers.bookings.availability);
   router.use('/events', eventRoutes(controllers.events, guards));
+  router.use('/bookings', bookingRoutes(controllers.bookings, guards));
   return router;
 }

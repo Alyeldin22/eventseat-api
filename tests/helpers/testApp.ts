@@ -4,6 +4,8 @@ import { LruCache } from '../../src/algorithms/lruCache.js';
 import { authenticate, optionalAuthenticate } from '../../src/middleware/authenticate.js';
 import { rateLimiter } from '../../src/middleware/rateLimit.js';
 import { AuthController } from '../../src/modules/auth/auth.controller.js';
+import { BookingController } from '../../src/modules/bookings/booking.controller.js';
+import { BookingService } from '../../src/modules/bookings/booking.service.js';
 import { EventController } from '../../src/modules/events/event.controller.js';
 import { EventService } from '../../src/modules/events/event.service.js';
 import type { EventDetails } from '../../src/modules/events/event.types.js';
@@ -16,6 +18,8 @@ import { VenueController } from '../../src/modules/venues/venue.controller.js';
 import { VenueService } from '../../src/modules/venues/venue.service.js';
 import { createLogger } from '../../src/shared/logger/logger.js';
 import { type AuthFixture, buildAuthFixture } from './auth.js';
+import { InMemoryBookingRepository, InMemorySeatLockRepository } from './bookingFakes.js';
+import { HOLD_POLICY } from './catalog.js';
 import { InMemoryEventRepository, InMemoryVenueRepository } from './catalogFakes.js';
 import { FakeDatabase, fixedClock } from './fakes.js';
 
@@ -24,6 +28,13 @@ export interface TestApp {
   database: FakeDatabase;
   auth: AuthFixture;
   catalog: CatalogFixture;
+  booking: BookingFixture;
+}
+
+export interface BookingFixture {
+  bookings: InMemoryBookingRepository;
+  locks: InMemorySeatLockRepository;
+  service: BookingService;
 }
 
 export interface CatalogFixture {
@@ -46,6 +57,20 @@ export function buildTestApp(options: TestAppOptions = {}): TestApp {
     events: new InMemoryEventRepository(),
     cache: new LruCache<string, EventDetails>({ capacity: 50 }),
   };
+  const bookings = new InMemoryBookingRepository();
+  const locks = new InMemorySeatLockRepository();
+  const booking: BookingFixture = {
+    bookings,
+    locks,
+    service: new BookingService(
+      bookings,
+      locks,
+      catalog.events,
+      catalog.venues,
+      auth.clock,
+      HOLD_POLICY,
+    ),
+  };
   const app = createApp({
     logger: createLogger({ level: 'silent', pretty: false }),
     corsOrigins: ['http://localhost:4200'],
@@ -63,6 +88,7 @@ export function buildTestApp(options: TestAppOptions = {}): TestApp {
       events: new EventController(
         new EventService(catalog.events, catalog.venues, auth.clock, catalog.cache),
       ),
+      bookings: new BookingController(booking.service, auth.clock),
     },
     guards: {
       authenticate: authenticate(auth.accessTokens),
@@ -73,5 +99,5 @@ export function buildTestApp(options: TestAppOptions = {}): TestApp {
       }),
     },
   });
-  return { app, database, auth, catalog };
+  return { app, database, auth, catalog, booking };
 }

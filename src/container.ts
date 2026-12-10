@@ -4,6 +4,7 @@ import { MongoConnection } from './infrastructure/database/MongoConnection.js';
 import { LruCache } from './algorithms/lruCache.js';
 import { authenticate, optionalAuthenticate } from './middleware/authenticate.js';
 import { rateLimiter } from './middleware/rateLimit.js';
+import { BookingController } from './modules/bookings/booking.controller.js';
 import { BookingService } from './modules/bookings/booking.service.js';
 import { HoldExpiryJob } from './modules/bookings/HoldExpiryJob.js';
 import { MongoBookingRepository } from './modules/bookings/persistence/MongoBookingRepository.js';
@@ -123,6 +124,7 @@ export function createContainer(env: Env): Container {
       users: new UserController(new UserService(userRepository)),
       venues: new VenueController(venueService),
       events: new EventController(eventService),
+      bookings: new BookingController(bookingService, systemClock),
     },
     guards: {
       authenticate: authenticate(accessTokens),
