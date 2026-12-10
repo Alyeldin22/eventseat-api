@@ -16,8 +16,18 @@ describe('loadEnv', () => {
       ACCESS_TOKEN_TTL_SECONDS: 900,
       REFRESH_TOKEN_TTL_DAYS: 7,
       COOKIE_SAME_SITE: 'strict',
+      HOLD_TTL_SECONDS: 600,
+      HOLD_MAX_SEATS: 10,
+      HOLD_SWEEP_INTERVAL_SECONDS: 30,
+      BOOKING_CANCELLATION_CUTOFF_HOURS: 24,
     });
     expect(env.COOKIE_SECURE).toBeUndefined();
+  });
+
+  it('bounds the seat-hold settings', () => {
+    expect(loadEnv({ ...validEnv, HOLD_TTL_SECONDS: '120' }).HOLD_TTL_SECONDS).toBe(120);
+    expect(() => loadEnv({ ...validEnv, HOLD_TTL_SECONDS: '5' })).toThrow(/HOLD_TTL_SECONDS/);
+    expect(() => loadEnv({ ...validEnv, HOLD_MAX_SEATS: '0' })).toThrow(/HOLD_MAX_SEATS/);
   });
 
   it('parses COOKIE_SECURE as a boolean', () => {

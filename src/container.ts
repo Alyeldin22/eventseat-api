@@ -4,6 +4,10 @@ import { MongoConnection } from './infrastructure/database/MongoConnection.js';
 import { LruCache } from './algorithms/lruCache.js';
 import { authenticate, optionalAuthenticate } from './middleware/authenticate.js';
 import { rateLimiter } from './middleware/rateLimit.js';
+import { BookingService } from './modules/bookings/booking.service.js';
+import { HoldExpiryJob } from './modules/bookings/HoldExpiryJob.js';
+import { MongoBookingRepository } from './modules/bookings/persistence/MongoBookingRepository.js';
+import { MongoSeatLockRepository } from './modules/bookings/persistence/MongoSeatLockRepository.js';
 import { AuthController } from './modules/auth/auth.controller.js';
 import { AuthService } from './modules/auth/auth.service.js';
 import { MongoRefreshTokenRepository } from './modules/auth/persistence/MongoRefreshTokenRepository.js';
@@ -26,11 +30,16 @@ import { createLogger } from './shared/logger/logger.js';
 import { systemClock } from './shared/time/clock.js';
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
+const HOUR_MS = 60 * 60 * 1_000;
 const FIFTEEN_MINUTES_MS = 15 * 60 * 1_000;
+const HOLD_SWEEP_BATCH_SIZE = 200;
 
 export interface Container extends AppDependencies {
   env: Env;
   database: MongoConnection;
+  jobs: {
+    holdExpiry: HoldExpiryJob;
+  };
 }
 
 /**
@@ -81,10 +90,28 @@ export function createContainer(env: Env): Container {
     eventDetailsCache,
   );
 
+  const bookingService = new BookingService(
+    new MongoBookingRepository(),
+    new MongoSeatLockRepository(),
+    eventRepository,
+    venueRepository,
+    systemClock,
+    {
+      holdTtlMs: env.HOLD_TTL_SECONDS * 1_000,
+      maxSeatsPerHold: env.HOLD_MAX_SEATS,
+      cancellationCutoffMs: env.BOOKING_CANCELLATION_CUTOFF_HOURS * HOUR_MS,
+    },
+  );
+  const holdExpiry = new HoldExpiryJob(bookingService, logger, {
+    intervalMs: env.HOLD_SWEEP_INTERVAL_SECONDS * 1_000,
+    batchSize: HOLD_SWEEP_BATCH_SIZE,
+  });
+
   return {
     env,
     logger,
     database,
+    jobs: { holdExpiry },
     corsOrigins: env.CORS_ORIGINS,
     controllers: {
       health: new HealthController(healthService),

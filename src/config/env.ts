@@ -33,6 +33,10 @@ const envSchema = z.object({
   AUTH_RATE_LIMIT_PER_15_MIN: z.coerce.number().int().min(1).default(20),
   EVENT_CACHE_SIZE: z.coerce.number().int().min(1).max(100_000).default(500),
   EVENT_CACHE_TTL_SECONDS: z.coerce.number().int().min(1).max(86_400).default(60),
+  HOLD_TTL_SECONDS: z.coerce.number().int().min(30).max(3_600).default(600),
+  HOLD_MAX_SEATS: z.coerce.number().int().min(1).max(50).default(10),
+  HOLD_SWEEP_INTERVAL_SECONDS: z.coerce.number().int().min(1).max(3_600).default(30),
+  BOOKING_CANCELLATION_CUTOFF_HOURS: z.coerce.number().int().min(0).max(720).default(24),
 });
 
 export type Env = Readonly<z.output<typeof envSchema>>;

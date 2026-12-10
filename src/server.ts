@@ -7,7 +7,7 @@ import { createContainer, type Container } from './container.js';
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 
 function registerShutdown(server: Server, container: Container): void {
-  const { logger, database } = container;
+  const { logger, database, jobs } = container;
   let shuttingDown = false;
 
   const shutdown = (signal: NodeJS.Signals): void => {
@@ -21,8 +21,9 @@ function registerShutdown(server: Server, container: Container): void {
     }, SHUTDOWN_TIMEOUT_MS).unref();
 
     server.close(() => {
-      database
-        .disconnect()
+      jobs.holdExpiry
+        .stop()
+        .then(() => database.disconnect())
         .then(() => process.exit(0))
         .catch((error: unknown) => {
           logger.error({ err: error }, 'Error while closing MongoDB');
@@ -45,6 +46,7 @@ async function bootstrap(): Promise<void> {
   const container = createContainer(env);
 
   await container.database.connect();
+  container.jobs.holdExpiry.start();
 
   const app = createApp(container);
   const server = app.listen(env.PORT);
