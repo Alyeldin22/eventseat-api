@@ -1,5 +1,22 @@
 # Progress log
 
+## 2026-12-10 - Day 4: booking core
+
+**Built**
+
+- API: half-open time-window helpers for hold expiry (`src/algorithms/timeWindow.ts`).
+- Booking lifecycle with the State pattern: `HeldState`, `ConfirmedState`, `CancelledState`, `ExpiredState` decide which actions are legal and return a transition (status patch + seat effect); the same objects produce the `actions` list in responses.
+- Race-free seat holds: one lock per `(event, seat)` under a unique index, taken with a conditional upsert that only matches free seats or expired holds; multi-seat holds and sales are all-or-nothing.
+- Optimistic concurrency on bookings: version-checked status changes; the loser of a race re-reads and gets the error for the new state.
+- `BookingService`: hold (price fixed per seat, hold clamped to the event start, one running hold per event), checkout, release/cancel with a cut-off, lazy expiry on read, batch expiry sweep and live seat availability.
+- `HoldExpiryJob`: background sweep with non-overlapping ticks, batch draining, started and stopped with the server.
+- Endpoints: `POST /bookings`, `GET /bookings/mine`, `GET /bookings/:id`, `POST /bookings/:id/confirm|cancel`, `GET /events/:id/seats`; `meta.serverTime` on booking responses. New error codes and env settings (`HOLD_*`, `BOOKING_CANCELLATION_CUTOFF_HOURS`).
+- `npm run db:indexes` to create the load-bearing indexes in production (where `autoIndex` is off).
+- Tests: State objects, time windows, service and job units, HTTP flow, and real-MongoDB tests (25 buyers racing for one seat, overlapping multi-seat holds, expired-hold takeover, all-or-nothing sales, versioned transitions, end-to-end hold + checkout race).
+- Web: bookings API client and `ServerClock`; interactive SVG seat map with checkbox semantics, roving tabindex and geometry-based arrow keys (Home/End follow the reading direction in Arabic); seat selection page with live availability, price summary and conflict handling; checkout page with a server-synced countdown (Arabic digits), confirm and release; my bookings page with status filter; header link; all copy in English and Arabic.
+
+**Next (Day 5)**: algorithms - best adjacent seats for a group (sliding window per row with centrality and price scoring), waitlist on a binary min-heap, dynamic pricing strategies per event; Angular "find best seats for N people" and price breakdown.
+
 ## 2026-12-09 - Day 3: venues and events
 
 **Built**
