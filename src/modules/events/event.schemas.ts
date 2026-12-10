@@ -1,9 +1,10 @@
 import { z } from 'zod';
 import { paginationQuerySchema } from '../../shared/http/pagination.js';
+import { csvOf, objectIdSchema } from '../../shared/http/schemas.js';
 import { EVENT_SORTS } from './event.repository.js';
 import { CURRENCIES, EventCategory, EventStatus } from './event.types.js';
 
-const objectId = z.string().regex(/^[a-f\d]{24}$/i, 'Must be a valid id');
+const objectId = objectIdSchema;
 const minorUnits = z.number().int().min(0).max(100_000_000);
 
 const pricingSchema = z.object({
@@ -65,13 +66,6 @@ export const updateEventSchema = z
   .partial()
   .refine((patch) => Object.keys(patch).length > 0, { message: 'Nothing to update' })
   .refine(endsAfterStart, endsAfterStartIssue);
-
-/** `?category=CONCERT,COMEDY` or repeated `?category=` both work. */
-const csvOf = <S extends z.ZodType<unknown, string>>(item: S) =>
-  z
-    .union([z.string(), z.array(z.string())])
-    .transform((raw) => (Array.isArray(raw) ? raw : raw.split(',')).map((v) => v.trim()))
-    .pipe(z.array(item).min(1).max(20));
 
 export const listEventsQuerySchema = paginationQuerySchema
   .extend({
