@@ -114,36 +114,93 @@ flowchart LR
 
 Decisions:
 
-- **Seat maps are embedded in the venue document.** A venue's map is read as a whole and changes rarely, so one document read beats joining thousands of seat rows. Capacity is capped at 60,000 seats (`MAX_VENUE_CAPACITY`) to stay far below MongoDB's 16 MB document limit. Per-event seat _status_ (held / sold) will live in its own collection on Day 4, where concurrent writes happen.
+- **Seat maps are embedded in the venue document.** A venue's map is read as a whole and changes rarely, so one document read beats joining thousands of seat rows. Capacity is capped at 60,000 seats (`MAX_VENUE_CAPACITY`) to stay far below MongoDB's 16 MB document limit. Per-event seat _status_ (held / sold) lives in its own `seatlocks` collection, where the concurrent writes happen (see below).
 - **Events keep a venue snapshot** (`name`, `city`, `layoutType`, `capacity`), so lists filter by city and render cards without a lookup. Venues in use cannot be deleted (`VENUE_IN_USE`), so the snapshot cannot dangle.
 - **Venue double-booking** is prevented with a half-open interval overlap query (`startsAt < otherEnd && endsAt > otherStart`, ignoring cancelled events) backed by the `{ venue.id, startsAt, endsAt }` index.
-- **Events use a status table, not the State pattern.** Three states with no per-state behaviour do not justify a class hierarchy; bookings (timers, side effects) get the State pattern on Day 4.
+- **Events use a status table, not the State pattern.** Three states with no per-state behaviour do not justify a class hierarchy; bookings (timers, side effects) use the State pattern.
 - **Money** is stored as integers in minor units; `priceFrom` (the cheapest tier) is denormalised so lists can sort and filter by price with an index.
 - **Search** is a case-insensitive, regex-escaped match over title, tags, venue and city, which supports partial words. At larger scale this would move to an Atlas Search index.
 - **LRU cache** for event pages: O(1) `get`/`set` via hash map + doubly linked list, TTL for multi-instance staleness, invalidated by every write in `EventService`. It is injected through the constructor, so tests assert hits and misses directly.
 
+## Bookings and seat holds
+
+```mermaid
+stateDiagram-v2
+  [*] --> HELD: POST /bookings (seats locked, TTL)
+  HELD --> CONFIRMED: confirm (before expiresAt) / locks → SOLD
+  HELD --> CANCELLED: cancel / locks released
+  HELD --> EXPIRED: sweep or lazy read after expiresAt / locks released
+  CONFIRMED --> CANCELLED: cancel (before the cut-off) / locks released
+  CANCELLED --> [*]
+  EXPIRED --> [*]
+```
+
+```mermaid
+sequenceDiagram
+  participant A as Buyer A
+  participant B as Buyer B
+  participant S as BookingService
+  participant L as seatlocks (unique eventId+seatId)
+  par same seat, same moment
+    A->>S: hold [A-1]
+    S->>L: upsert {A-1} where (absent or expired hold)
+    L-->>S: inserted ✔
+  and
+    B->>S: hold [A-1]
+    S->>L: upsert {A-1} where (absent or expired hold)
+    L-->>S: E11000 duplicate key ✘
+  end
+  S-->>A: 201 HELD (expiresAt = now + 10 min)
+  S-->>B: 409 SEATS_UNAVAILABLE { seatIds: [A-1] }
+  A->>S: confirm
+  S->>S: HeldState.confirm() → CONFIRMED, effect SELL
+  S->>S: bookings.transition(id, version) (compare-and-set)
+  S->>L: updateMany HELD→SOLD where bookingId and unexpired (all or nothing)
+```
+
+| Piece                                                                   | File                                                                                      |
+| ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Booking types, statuses, public shape (with `actions`)                  | `src/modules/bookings/booking.types.ts`                                                   |
+| State pattern: one class per status                                     | `src/modules/bookings/state/` (`BookingState.ts`, `HeldState.ts`, `ConfirmedState.ts`, …) |
+| Booking service (hold, confirm, cancel, lazy expiry, sweep, seat map)   | `src/modules/bookings/booking.service.ts`                                                 |
+| Seat locks: conditional upsert + unique index, all-or-nothing sale      | `src/modules/bookings/persistence/MongoSeatLockRepository.ts`                             |
+| Bookings: version-checked transitions (optimistic concurrency)          | `src/modules/bookings/persistence/MongoBookingRepository.ts`                              |
+| Background expiry (non-overlapping ticks, batched, safe on N instances) | `src/modules/bookings/HoldExpiryJob.ts`                                                   |
+| Half-open time windows (`[start, end)`) for hold expiry                 | `src/algorithms/timeWindow.ts`                                                            |
+| Production index creation                                               | `src/scripts/syncIndexes.ts` (`npm run db:indexes`)                                       |
+
+Decisions:
+
+- **Two independent guards against races.** _Seat locks_ stop two bookings from holding the same seat: one document per `(eventId, seatId)` under a unique index. Acquiring a seat is a single conditional upsert that matches only an expired hold; if the seat is held or sold the upsert tries to insert, and MongoDB rejects the duplicate. _Booking versions_ stop two requests from changing the same booking at once (a double-clicked "confirm", a user racing the expiry job): every status change is `findOneAndUpdate({ _id, version }, { $set, $inc: { version: 1 } })`. The loser re-reads the booking and re-runs the action against its new state, so it gets the right error (`INVALID_STATUS_TRANSITION`, `BOOKING_EXPIRED`) instead of a generic conflict.
+- **All or nothing.** Seats are locked in sorted order (two overlapping requests contend on the same first seat), and a failure releases only the locks this booking took. Selling turns every lock from HELD to SOLD in one `updateMany` filtered on the booking and an unexpired hold; if the count is short (a lock was taken over after expiring), the partial sale is undone and the booking ends as EXPIRED. That compensating write is the only one that bypasses the State objects, on purpose.
+- **State pattern for the lifecycle.** Each status is a stateless flyweight (`HeldState`, `ConfirmedState`, `CancelledState`, `ExpiredState`) that returns a `BookingTransition` (`to`, `patch`, seat effect `SELL` / `RELEASE`) or throws. Rules are pure and unit-tested on their own; the service persists the transition and performs the seat effect. The same objects compute `actions` for the API response, so the web app never duplicates the rules.
+- **Expiry is enforced three ways.** The hold window is checked on confirm (`HeldState`), an expired hold can be taken over by the next buyer (the upsert filter), and `HoldExpiryJob` moves ended holds to EXPIRED every `HOLD_SWEEP_INTERVAL_SECONDS`. A read of an ended hold also expires it lazily. A TTL index on `seatlocks.expiresAt` (one hour of grace, sold locks have no `expiresAt`) cleans up locks orphaned by a crash between creating a booking and locking its seats.
+- **Holds never outlive the event**: the window is clamped to `startsAt`. Prices are fixed per seat when the hold is made.
+- **Countdowns use server time.** Booking responses carry `meta.serverTime`, so clients can correct for a device clock that is off.
+- **Indexes in production.** `autoIndex` is off in production, so `npm run db:indexes` creates every index once per release. The unique seat-lock index is load-bearing: without it, double-selling becomes possible.
+
 ## Design patterns
 
-| Pattern                                                          | Where                                                                                                                                                                                                                                                                                                                                        | Status              |
-| ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
-| Singleton (DB connection only)                                   | `src/infrastructure/database/MongoConnection.ts`                                                                                                                                                                                                                                                                                             | Implemented (Day 1) |
-| Dependency injection / composition root                          | `src/container.ts`                                                                                                                                                                                                                                                                                                                           | Implemented (Day 1) |
-| Repository                                                       | `src/modules/users/user.repository.ts` → `persistence/MongoUserRepository.ts`; `src/modules/auth/refreshToken.repository.ts` → `persistence/MongoRefreshTokenRepository.ts`; `src/modules/venues/venue.repository.ts` and `src/modules/events/event.repository.ts` → `persistence/Mongo*Repository.ts` (in-memory fakes in `tests/helpers/`) | Implemented (Day 2) |
-| Factory (venue / seat-map layouts)                               | `src/modules/venues/layouts/SeatLayoutFactory.ts` (builders: `TheaterLayoutBuilder.ts`, `StadiumLayoutBuilder.ts`, `FlatLayoutBuilder.ts`)                                                                                                                                                                                                   | Implemented (Day 3) |
-| State (booking lifecycle Held → Confirmed → Cancelled / Expired) | `src/modules/bookings/state/`                                                                                                                                                                                                                                                                                                                | Day 4               |
-| Strategy (pricing)                                               | `src/modules/pricing/strategies/`                                                                                                                                                                                                                                                                                                            | Day 5               |
-| Observer (real-time seat events)                                 | `src/modules/realtime/`                                                                                                                                                                                                                                                                                                                      | Day 6               |
+| Pattern                                                          | Where                                                                                                                                                                                                                                                                                                                                                                                                                                     | Status              |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| Singleton (DB connection only)                                   | `src/infrastructure/database/MongoConnection.ts`                                                                                                                                                                                                                                                                                                                                                                                          | Implemented (Day 1) |
+| Dependency injection / composition root                          | `src/container.ts`                                                                                                                                                                                                                                                                                                                                                                                                                        | Implemented (Day 1) |
+| Repository                                                       | `src/modules/users/user.repository.ts` → `persistence/MongoUserRepository.ts`; `src/modules/auth/refreshToken.repository.ts` → `persistence/MongoRefreshTokenRepository.ts`; `src/modules/venues/venue.repository.ts`, `src/modules/events/event.repository.ts`, `src/modules/bookings/booking.repository.ts` and `src/modules/bookings/seatLock.repository.ts` → `persistence/Mongo*Repository.ts` (in-memory fakes in `tests/helpers/`) | Implemented (Day 2) |
+| Factory (venue / seat-map layouts)                               | `src/modules/venues/layouts/SeatLayoutFactory.ts` (builders: `TheaterLayoutBuilder.ts`, `StadiumLayoutBuilder.ts`, `FlatLayoutBuilder.ts`)                                                                                                                                                                                                                                                                                                | Implemented (Day 3) |
+| State (booking lifecycle Held → Confirmed → Cancelled / Expired) | `src/modules/bookings/state/` (`BookingState.ts` base, `HeldState.ts`, `ConfirmedState.ts`, `CancelledState.ts`, `ExpiredState.ts`, lookup in `index.ts`); applied by `src/modules/bookings/booking.service.ts`                                                                                                                                                                                                                           | Implemented (Day 4) |
+| Strategy (pricing)                                               | `src/modules/pricing/strategies/`                                                                                                                                                                                                                                                                                                                                                                                                         | Day 5               |
+| Observer (real-time seat events)                                 | `src/modules/realtime/`                                                                                                                                                                                                                                                                                                                                                                                                                   | Day 6               |
 
 ## Data structures and algorithms
 
 Each lives in its own pure, unit-tested module under `src/algorithms/`.
 
-| Algorithm                                       | Module                         | Status                                                  |
-| ----------------------------------------------- | ------------------------------ | ------------------------------------------------------- |
-| LRU cache (hash map + doubly linked list, TTL)  | `src/algorithms/lruCache.ts`   | Implemented (Day 3): event-page cache in `EventService` |
-| Interval / time-window checks for hold expiry   | `src/algorithms/timeWindow.ts` | Day 4                                                   |
-| Sliding-window best adjacent seats with scoring | `src/algorithms/bestSeats.ts`  | Day 5                                                   |
-| Binary min-heap priority queue (waitlist)       | `src/algorithms/minHeap.ts`    | Day 5                                                   |
+| Algorithm                                       | Module                         | Status                                                                      |
+| ----------------------------------------------- | ------------------------------ | --------------------------------------------------------------------------- |
+| LRU cache (hash map + doubly linked list, TTL)  | `src/algorithms/lruCache.ts`   | Implemented (Day 3): event-page cache in `EventService`                     |
+| Interval / time-window checks for hold expiry   | `src/algorithms/timeWindow.ts` | Implemented (Day 4): hold windows in `BookingService` and the State objects |
+| Sliding-window best adjacent seats with scoring | `src/algorithms/bestSeats.ts`  | Day 5                                                                       |
+| Binary min-heap priority queue (waitlist)       | `src/algorithms/minHeap.ts`    | Day 5                                                                       |
 
 ## Testing
 
@@ -151,4 +208,5 @@ Each lives in its own pure, unit-tested module under `src/algorithms/`.
 - `tests/integration/app.test.ts` - the real Express app through Supertest.
 - `tests/integration/auth.test.ts` - the whole auth flow over HTTP (cookies, rotation, reuse, roles) with in-memory repositories.
 - `tests/integration/catalog.test.ts` - venues and events over HTTP: organizer lifecycle, visibility of drafts, filters, pagination, schedule conflicts.
-- `tests/integration/mongo.test.ts`, `tests/integration/auth.mongo.test.ts`, `tests/integration/catalog.mongo.test.ts` - run against a real MongoDB when `MONGODB_URI` is set (the CI service container): unique indexes, atomic rotation under concurrency, TTL index, catalogue filters/sorts and the venue overlap query.
+- `tests/integration/bookings.test.ts` - the booking flow over HTTP: seat map, hold, conflicts, checkout, expiry, cancellation, privacy.
+- `tests/integration/mongo.test.ts`, `tests/integration/auth.mongo.test.ts`, `tests/integration/catalog.mongo.test.ts`, `tests/integration/bookings.mongo.test.ts` - run against a real MongoDB when `MONGODB_URI` is set (the CI service container): unique indexes, atomic rotation under concurrency, TTL index, catalogue filters/sorts, the venue overlap query, and for bookings: 25 buyers racing for one seat, overlapping multi-seat requests, expired-hold takeover, all-or-nothing sales, version-checked transitions and the end-to-end hold + checkout race.

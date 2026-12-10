@@ -36,14 +36,15 @@ DEMO_ORGANIZER_PASSWORD='Organizer123' npm run seed:demo
 
 ## Scripts
 
-| Script                               | What it does                                                              |
-| ------------------------------------ | ------------------------------------------------------------------------- |
-| `npm run dev`                        | Start with reload (tsx watch)                                             |
-| `npm run build` / `npm start`        | Compile to `dist/` and run                                                |
-| `npm run lint` / `npm run typecheck` | ESLint (type-aware) / `tsc --noEmit`                                      |
-| `npm test` / `npm run test:coverage` | Vitest unit + integration tests                                           |
-| `npm run seed:admin`                 | Create or promote the admin account from `ADMIN_EMAIL` / `ADMIN_PASSWORD` |
-| `npm run seed:demo`                  | Demo organizer, three venues (theatre, stadium, flat) and sample events   |
+| Script                               | What it does                                                                      |
+| ------------------------------------ | --------------------------------------------------------------------------------- |
+| `npm run dev`                        | Start with reload (tsx watch)                                                     |
+| `npm run build` / `npm start`        | Compile to `dist/` and run                                                        |
+| `npm run lint` / `npm run typecheck` | ESLint (type-aware) / `tsc --noEmit`                                              |
+| `npm test` / `npm run test:coverage` | Vitest unit + integration tests                                                   |
+| `npm run seed:admin`                 | Create or promote the admin account from `ADMIN_EMAIL` / `ADMIN_PASSWORD`         |
+| `npm run seed:demo`                  | Demo organizer, three venues (theatre, stadium, flat) and sample events           |
+| `npm run db:indexes`                 | Create all MongoDB indexes (run once per release; production has `autoIndex` off) |
 
 ## API conventions
 
@@ -74,8 +75,14 @@ DEMO_ORGANIZER_PASSWORD='Organizer123' npm run seed:demo
 | `PATCH /api/v1/events/:id`                   | Edit an event (owner or admin)                                                                        |
 | `POST /api/v1/events/:id/publish` / `cancel` | Status changes: `DRAFT → PUBLISHED → CANCELLED`                                                       |
 | `DELETE /api/v1/events/:id`                  | Delete a draft                                                                                        |
+| `GET /api/v1/events/:id/seats`               | Live seat status: `held`, `sold`, and `mine` for the caller (never cached)                            |
+| `POST /api/v1/bookings`                      | Hold seats `{ eventId, seatIds }`: all or nothing, for `HOLD_TTL_SECONDS`                             |
+| `GET /api/v1/bookings/mine`                  | The caller's bookings, newest first (`status`, paging)                                                |
+| `GET /api/v1/bookings/:id`                   | One booking (owner or admin) with the `actions` allowed next                                          |
+| `POST /api/v1/bookings/:id/confirm`          | Checkout: sell the held seats (buyer only, before the hold ends)                                      |
+| `POST /api/v1/bookings/:id/cancel`           | Release a hold, or cancel a confirmed booking before the cut-off                                      |
 
-List endpoints return `meta.pagination: { page, limit, total, totalPages }`. Prices are integers in minor units (piastres/cents).
+List endpoints return `meta.pagination: { page, limit, total, totalPages }`. Booking and seat responses carry `meta.serverTime` for countdowns. Prices are integers in minor units (piastres/cents).
 
 ## Authentication
 
@@ -92,6 +99,15 @@ List endpoints return `meta.pagination: { page, limit, total, totalPages }`. Pri
 - **Hot reads from an LRU cache**: event pages (event + full seat map) are cached in an O(1) LRU cache with a TTL (`EVENT_CACHE_SIZE`, `EVENT_CACHE_TTL_SECONDS`) and invalidated on every write.
 - **Search and pagination**: case-insensitive search over title, tags, venue and city (user input is regex-escaped), category / city / date / price filters, five sort orders, `page` + `limit` with totals.
 
+## Bookings and seat holds
+
+- **A seat is never sold twice**: one lock document per `(event, seat)` under a unique index. Holding a seat is a single conditional upsert that only succeeds if the seat is free or its hold has expired, so concurrent buyers (on any number of API instances) get exactly one winner; the rest get `409 SEATS_UNAVAILABLE` with the seat ids.
+- **All or nothing**: a hold for several seats locks all of them or none, and checkout sells all of them or none.
+- **Optimistic concurrency on bookings**: every status change is a compare-and-set on the booking's `version`; the loser of a race re-reads and gets the error that fits the new state.
+- **State pattern lifecycle**: `HELD → CONFIRMED → CANCELLED`, `HELD → CANCELLED / EXPIRED`, one class per status in `src/modules/bookings/state/`. Responses list the `actions` allowed next.
+- **Hold expiry**: checked at checkout, enforced by lock takeover, swept by a background job every `HOLD_SWEEP_INTERVAL_SECONDS`, and applied lazily on read. Holds end no later than the event start.
+- Settings: `HOLD_TTL_SECONDS` (600), `HOLD_MAX_SEATS` (10), `HOLD_SWEEP_INTERVAL_SECONDS` (30), `BOOKING_CANCELLATION_CUTOFF_HOURS` (24). Payment is simulated: confirming completes the booking.
+
 ## Architecture
 
 Routes → controllers → services → repositories → Mongoose models, wired by constructor injection in [`src/container.ts`](src/container.ts). Details, design patterns and algorithms: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -102,8 +118,8 @@ src/
   infrastructure/   MongoDB connection (Singleton)
   middleware/       request context, auth, role guard, rate limit, 404, error handler
   modules/<feature> routes · controller · service · repository · types · persistence/
-  algorithms/       pure data structures and algorithms (LRU cache, ...)
-  scripts/          one-off CLI scripts (seed:admin, seed:demo)
+  algorithms/       pure data structures and algorithms (LRU cache, time windows, ...)
+  scripts/          one-off CLI scripts (seed:admin, seed:demo, db:indexes)
   shared/           errors, http envelope + validation, logger, time, utils
   app.ts            Express app factory
   container.ts      composition root
