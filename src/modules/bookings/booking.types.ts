@@ -1,5 +1,5 @@
 import type { Currency } from '../events/event.types.js';
-import type { SeatCategory } from '../venues/venue.types.js';
+import type { SeatCategory, SectionKind } from '../venues/venue.types.js';
 
 /**
  * Booking lifecycle: HELD → CONFIRMED → CANCELLED, or HELD → CANCELLED / EXPIRED.
@@ -22,6 +22,9 @@ export interface BookedSeat {
   seatId: string;
   sectionCode: string;
   sectionName: string;
+  /** Kind and index let clients translate the section name ("Stand 3"). */
+  sectionKind: SectionKind;
+  sectionIndex: number;
   row: string;
   number: number;
   category: SeatCategory;

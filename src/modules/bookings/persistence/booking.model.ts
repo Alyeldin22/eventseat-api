@@ -1,6 +1,6 @@
 import { model, Schema, type Types } from 'mongoose';
 import { CURRENCIES, type Currency } from '../../events/event.types.js';
-import { SEAT_CATEGORIES } from '../../venues/venue.types.js';
+import { SEAT_CATEGORIES, SECTION_KINDS } from '../../venues/venue.types.js';
 import { BOOKING_STATUSES, type BookedSeat, type BookingStatus } from '../booking.types.js';
 
 const bookedSeatSchema = new Schema(
@@ -8,6 +8,8 @@ const bookedSeatSchema = new Schema(
     seatId: { type: String, required: true },
     sectionCode: { type: String, required: true },
     sectionName: { type: String, required: true },
+    sectionKind: { type: String, required: true, enum: SECTION_KINDS },
+    sectionIndex: { type: Number, required: true, min: 1 },
     row: { type: String, required: true },
     number: { type: Number, required: true },
     category: { type: String, required: true, enum: SEAT_CATEGORIES },

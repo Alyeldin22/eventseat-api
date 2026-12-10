@@ -295,6 +295,8 @@ export class BookingService {
         seatId: seat.id,
         sectionCode: section.code,
         sectionName: section.name,
+        sectionKind: section.kind,
+        sectionIndex: section.index,
         row,
         number: seat.number,
         category: seat.category,

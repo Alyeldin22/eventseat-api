@@ -184,6 +184,8 @@ describe.runIf(uri)('bookings (real MongoDB)', () => {
           seatId: 'A-1',
           sectionCode: 'ORC',
           sectionName: 'Orchestra',
+          sectionKind: 'ORCHESTRA',
+          sectionIndex: 1,
           row: 'A',
           number: 1,
           category: 'STANDARD',

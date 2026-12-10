@@ -26,6 +26,8 @@ function toBooking(doc: BookingDocument): Booking {
       seatId: seat.seatId,
       sectionCode: seat.sectionCode,
       sectionName: seat.sectionName,
+      sectionKind: seat.sectionKind,
+      sectionIndex: seat.sectionIndex,
       row: seat.row,
       number: seat.number,
       category: seat.category,

@@ -1,7 +1,7 @@
 import type { Seat, Section } from '../venues/venue.types.js';
 
 export interface LocatedSeat {
-  section: Pick<Section, 'code' | 'name'>;
+  section: Pick<Section, 'code' | 'name' | 'kind' | 'index'>;
   row: string;
   seat: Seat;
 }
@@ -13,7 +13,12 @@ export function indexSeats(sections: readonly Section[]): Map<string, LocatedSea
     for (const row of section.rows) {
       for (const seat of row.seats) {
         index.set(seat.id, {
-          section: { code: section.code, name: section.name },
+          section: {
+            code: section.code,
+            name: section.name,
+            kind: section.kind,
+            index: section.index,
+          },
           row: row.label,
           seat,
         });

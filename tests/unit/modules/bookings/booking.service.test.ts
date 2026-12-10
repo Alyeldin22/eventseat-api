@@ -59,6 +59,7 @@ describe('BookingService', () => {
         actions: ['confirm', 'cancel'],
         event: { id: event.id, title: 'Cairo Jazz Night', venueName: 'Cairo Opera House' },
       });
+      expect(booking.seats[2]).toMatchObject({ sectionKind: 'BALCONY', sectionIndex: 1 });
       expect(booking.seats.map((s) => [s.seatId, s.category, s.price, s.row])).toEqual([
         ['ORC-A-1', 'PREMIUM', 90_000, 'A'],
         ['ORC-C-1', 'ACCESSIBLE', 50_000, 'C'], // falls back to STANDARD
