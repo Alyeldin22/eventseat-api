@@ -23,7 +23,8 @@
     "test:coverage": "vitest run --coverage",
     "prepare": "husky",
     "seed:admin": "tsx src/scripts/seedAdmin.ts",
-    "seed:demo": "tsx src/scripts/seedDemo.ts"
+    "seed:demo": "tsx src/scripts/seedDemo.ts",
+    "db:indexes": "tsx src/scripts/syncIndexes.ts"
   },
   "lint-staged": {
     "*.ts": [
