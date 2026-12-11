@@ -6,6 +6,7 @@ import { rateLimiter } from '../../src/middleware/rateLimit.js';
 import { AuthController } from '../../src/modules/auth/auth.controller.js';
 import { BookingController } from '../../src/modules/bookings/booking.controller.js';
 import { BookingService } from '../../src/modules/bookings/booking.service.js';
+import { PricingService } from '../../src/modules/pricing/pricing.service.js';
 import { EventController } from '../../src/modules/events/event.controller.js';
 import { EventService } from '../../src/modules/events/event.service.js';
 import type { EventDetails } from '../../src/modules/events/event.types.js';
@@ -67,6 +68,7 @@ export function buildTestApp(options: TestAppOptions = {}): TestApp {
       locks,
       catalog.events,
       catalog.venues,
+      new PricingService(catalog.events, locks, auth.clock),
       auth.clock,
       HOLD_POLICY,
     ),

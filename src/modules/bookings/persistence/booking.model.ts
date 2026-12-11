@@ -13,6 +13,8 @@ const bookedSeatSchema = new Schema(
     row: { type: String, required: true },
     number: { type: Number, required: true },
     category: { type: String, required: true, enum: SEAT_CATEGORIES },
+    // Absent on bookings made before dynamic pricing; read back as `price`.
+    basePrice: { type: Number, min: 0 },
     price: { type: Number, required: true, min: 0 },
   },
   { _id: false },

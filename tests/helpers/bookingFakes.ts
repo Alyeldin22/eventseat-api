@@ -171,6 +171,10 @@ export class InMemorySeatLockRepository implements SeatLockRepository {
     return Promise.resolve(active);
   }
 
+  async countActive(eventId: string, now: Date): Promise<number> {
+    return (await this.findActive(eventId, now)).length;
+  }
+
   /** Test hook: hands a seat's lock to another booking, as a takeover after expiry would. */
   steal(eventId: string, seatId: string, bookingId: string): void {
     const lock = this.locks.get(InMemorySeatLockRepository.key(eventId, seatId));

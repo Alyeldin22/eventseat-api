@@ -9,6 +9,7 @@ import { MongoSeatLockRepository } from '../../src/modules/bookings/persistence/
 import { SeatLockModel } from '../../src/modules/bookings/persistence/seatLock.model.js';
 import { EventModel } from '../../src/modules/events/persistence/event.model.js';
 import { MongoEventRepository } from '../../src/modules/events/persistence/MongoEventRepository.js';
+import { PricingService } from '../../src/modules/pricing/pricing.service.js';
 import { SeatLayoutFactory } from '../../src/modules/venues/layouts/SeatLayoutFactory.js';
 import { MongoVenueRepository } from '../../src/modules/venues/persistence/MongoVenueRepository.js';
 import { VenueModel } from '../../src/modules/venues/persistence/venue.model.js';
@@ -189,6 +190,7 @@ describe.runIf(uri)('bookings (real MongoDB)', () => {
           row: 'A',
           number: 1,
           category: 'STANDARD',
+          basePrice: 10_000,
           price: 10_000,
         },
       ],
@@ -265,7 +267,16 @@ describe.runIf(uri)('bookings (real MongoDB)', () => {
         tags: [],
         publishedAt: now,
       });
-      const service = new BookingService(bookings, locks, events, venues, clock, HOLD_POLICY);
+      const pricing = new PricingService(events, locks, clock);
+      const service = new BookingService(
+        bookings,
+        locks,
+        events,
+        venues,
+        pricing,
+        clock,
+        HOLD_POLICY,
+      );
       const seat = venue.sections[0]!.rows[0]!.seats[0]!.id;
       const buyers: AuthPrincipal[] = Array.from({ length: 12 }, () => ({
         userId: oid(),

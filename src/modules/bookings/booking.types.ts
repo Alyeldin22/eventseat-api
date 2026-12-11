@@ -28,7 +28,9 @@ export interface BookedSeat {
   row: string;
   number: number;
   category: SeatCategory;
-  /** Minor units. */
+  /** The organizer's tier price at the time of the hold, minor units. */
+  basePrice: number;
+  /** What the buyer pays after dynamic pricing, minor units. */
   price: number;
 }
 

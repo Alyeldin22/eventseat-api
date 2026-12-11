@@ -45,4 +45,6 @@ export interface SeatLockRepository {
   release(bookingId: string): Promise<number>;
   /** Sold seats and unexpired holds for an event. */
   findActive(eventId: string, now: Date): Promise<ActiveSeatLock[]>;
+  /** How many seats `findActive` would return, without loading them. */
+  countActive(eventId: string, now: Date): Promise<number>;
 }

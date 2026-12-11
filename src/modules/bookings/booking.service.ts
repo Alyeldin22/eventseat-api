@@ -5,7 +5,9 @@ import type { Clock } from '../../shared/time/clock.js';
 import type { AuthPrincipal } from '../auth/auth.types.js';
 import { canManage } from '../auth/ownership.js';
 import type { EventRepository } from '../events/event.repository.js';
-import { type Event, EventStatus, priceFor } from '../events/event.types.js';
+import { type Event, EventStatus } from '../events/event.types.js';
+import { assertEventVisible } from '../events/eventVisibility.js';
+import { type PricingService, quotedTier } from '../pricing/pricing.service.js';
 import type { VenueRepository } from '../venues/venue.repository.js';
 import type { BookingRepository } from './booking.repository.js';
 import type { HoldSeatsInput, ListMyBookingsQuery } from './booking.schemas.js';
@@ -59,6 +61,7 @@ export class BookingService {
     private readonly locks: SeatLockRepository,
     private readonly events: EventRepository,
     private readonly venues: VenueRepository,
+    private readonly pricing: PricingService,
     private readonly clock: Clock,
     private readonly policy: BookingPolicy,
   ) {}
@@ -85,7 +88,7 @@ export class BookingService {
       );
     }
 
-    const seats = await this.priceSeats(event, input.seatIds);
+    const seats = await this.priceSeats(event, input.seatIds, now);
     // A hold never outlives the start of the event.
     const window = clampEnd(windowFrom(now, this.policy.holdTtlMs), event.startsAt);
 
@@ -184,9 +187,7 @@ export class BookingService {
   async availability(eventId: string, viewer?: AuthPrincipal): Promise<SeatAvailability> {
     const event = await this.events.findById(eventId);
     if (!event) throw AppError.notFound('Event', eventId);
-    if (event.status === EventStatus.DRAFT && !(viewer && canManage(viewer, event.organizerId))) {
-      throw AppError.notFound('Event', eventId);
-    }
+    assertEventVisible(event, viewer);
     const locks = await this.locks.findActive(event.id, this.clock.now());
     const held: string[] = [];
     const sold: string[] = [];
@@ -276,8 +277,16 @@ export class BookingService {
     return event;
   }
 
-  /** Looks up every seat in the venue map and fixes its price. */
-  private async priceSeats(event: Event, seatIds: readonly string[]): Promise<BookedSeat[]> {
+  /**
+   * Looks up every seat in the venue map and fixes its price: the event's
+   * pricing strategy is evaluated once, at the moment of the hold, and the
+   * buyer pays that price even if demand moves before checkout.
+   */
+  private async priceSeats(
+    event: Event,
+    seatIds: readonly string[],
+    now: Date,
+  ): Promise<BookedSeat[]> {
     const venue = await this.venues.findById(event.venue.id);
     if (!venue) throw AppError.notFound('Venue', event.venue.id);
     const index = indexSeats(venue.sections);
@@ -289,8 +298,10 @@ export class BookingService {
         `Unknown seats: ${unknown.join(', ')}`,
       );
     }
+    const quote = await this.pricing.quoteEvent(event, now);
     return seatIds.map((id) => {
       const { section, row, seat } = index.get(id)!;
+      const tier = quotedTier(quote, seat.category);
       return {
         seatId: seat.id,
         sectionCode: section.code,
@@ -300,7 +311,8 @@ export class BookingService {
         row,
         number: seat.number,
         category: seat.category,
-        price: priceFor(event.pricing, seat.category),
+        basePrice: tier.basePrice,
+        price: tier.price,
       };
     });
   }

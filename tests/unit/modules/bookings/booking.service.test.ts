@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { AuthPrincipal } from '../../../../src/modules/auth/auth.types.js';
 import { BookingService } from '../../../../src/modules/bookings/booking.service.js';
+import { PricingService } from '../../../../src/modules/pricing/pricing.service.js';
 import type { PublicEvent } from '../../../../src/modules/events/event.types.js';
 import {
   InMemoryBookingRepository,
@@ -13,6 +14,7 @@ import {
   type CatalogServices,
   eventInput,
   HOLD_POLICY,
+  inDays,
   organizer,
   smallTheater,
 } from '../../../helpers/catalog.js';
@@ -35,7 +37,15 @@ describe('BookingService', () => {
     c = buildCatalog();
     bookings = new InMemoryBookingRepository();
     locks = new InMemorySeatLockRepository();
-    service = new BookingService(bookings, locks, c.events, c.venues, c.clock, HOLD_POLICY);
+    service = new BookingService(
+      bookings,
+      locks,
+      c.events,
+      c.venues,
+      new PricingService(c.events, locks, c.clock),
+      c.clock,
+      HOLD_POLICY,
+    );
     const venue = await c.venueService.create(organizer, {
       name: 'Cairo Opera House',
       city: 'Cairo',
@@ -71,6 +81,33 @@ describe('BookingService', () => {
         sold: [],
         mine: ['BAL-D-2', 'ORC-A-1', 'ORC-C-1'],
       });
+    });
+
+    it('charges the dynamic price at the moment of the hold and keeps it', async () => {
+      const surge = await c.eventService.create(
+        organizer,
+        eventInput(event.venue.id, {
+          startsAt: inDays(20),
+          endsAt: inDays(20, 22),
+          pricing: {
+            currency: 'EGP',
+            tiers: { STANDARD: 50_000 },
+            strategy: { type: 'DEMAND', steps: [{ occupancy: 0.1, adjustmentBps: 2_000 }] },
+          },
+        }),
+      );
+      // Capacity 30: the first 3 seats (10 %) still sell at the base price.
+      const first = await hold(attendee, ['ORC-B-1', 'ORC-B-2', 'ORC-B-3'], surge.id);
+      expect(first.seats.map((s) => [s.basePrice, s.price])).toEqual([
+        [50_000, 50_000],
+        [50_000, 50_000],
+        [50_000, 50_000],
+      ]);
+      const second = await hold(rival, ['ORC-B-5'], surge.id);
+      expect(second.seats[0]).toMatchObject({ basePrice: 50_000, price: 60_000 });
+      expect(second.total).toBe(60_000);
+      // The first buyer's price does not move after the fact.
+      expect((await service.get(attendee, first.id)).total).toBe(150_000);
     });
 
     it('never gives a held seat to someone else, and leaves no booking behind', async () => {

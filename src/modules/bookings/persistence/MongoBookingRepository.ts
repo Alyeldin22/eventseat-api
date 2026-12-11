@@ -31,6 +31,7 @@ function toBooking(doc: BookingDocument): Booking {
       row: seat.row,
       number: seat.number,
       category: seat.category,
+      basePrice: seat.basePrice ?? seat.price,
       price: seat.price,
     })),
     currency: doc.currency,

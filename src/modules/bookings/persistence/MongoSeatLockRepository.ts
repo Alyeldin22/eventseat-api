@@ -11,6 +11,14 @@ import {
 } from '../seatLock.repository.js';
 import { type SeatLockDocument, SeatLockModel } from './seatLock.model.js';
 
+/** Sold seats and holds that have not run out. Served by the `{ eventId, seatId }` index. */
+function activeFilter(eventId: string, now: Date) {
+  return {
+    eventId,
+    $or: [{ state: SeatLockState.SOLD }, { state: SeatLockState.HELD, expiresAt: { $gt: now } }],
+  };
+}
+
 /**
  * Seat locks backed by a unique `{ eventId, seatId }` index.
  *
@@ -73,16 +81,11 @@ export class MongoSeatLockRepository implements SeatLockRepository {
 
   async findActive(eventId: string, now: Date): Promise<ActiveSeatLock[]> {
     if (!isValidObjectId(eventId)) return [];
-    const docs = await SeatLockModel.find(
-      {
-        eventId,
-        $or: [
-          { state: SeatLockState.SOLD },
-          { state: SeatLockState.HELD, expiresAt: { $gt: now } },
-        ],
-      },
-      { seatId: 1, state: 1, userId: 1 },
-    )
+    const docs = await SeatLockModel.find(activeFilter(eventId, now), {
+      seatId: 1,
+      state: 1,
+      userId: 1,
+    })
       .lean<Pick<SeatLockDocument, 'seatId' | 'state' | 'userId'>[]>()
       .exec();
     return docs.map((doc) => ({
@@ -90,6 +93,11 @@ export class MongoSeatLockRepository implements SeatLockRepository {
       state: doc.state,
       userId: doc.userId.toHexString(),
     }));
+  }
+
+  async countActive(eventId: string, now: Date): Promise<number> {
+    if (!isValidObjectId(eventId)) return 0;
+    return SeatLockModel.countDocuments(activeFilter(eventId, now)).exec();
   }
 
   /** Only this booking's locks are removed, never a lock someone else just took. */

@@ -18,6 +18,7 @@ import { EventController } from './modules/events/event.controller.js';
 import { EventService } from './modules/events/event.service.js';
 import type { EventDetails } from './modules/events/event.types.js';
 import { MongoEventRepository } from './modules/events/persistence/MongoEventRepository.js';
+import { PricingService } from './modules/pricing/pricing.service.js';
 import { HealthController } from './modules/health/health.controller.js';
 import { HealthService } from './modules/health/health.service.js';
 import { MongoUserRepository } from './modules/users/persistence/MongoUserRepository.js';
@@ -91,11 +92,14 @@ export function createContainer(env: Env): Container {
     eventDetailsCache,
   );
 
+  const seatLockRepository = new MongoSeatLockRepository();
+  const pricingService = new PricingService(eventRepository, seatLockRepository, systemClock);
   const bookingService = new BookingService(
     new MongoBookingRepository(),
-    new MongoSeatLockRepository(),
+    seatLockRepository,
     eventRepository,
     venueRepository,
+    pricingService,
     systemClock,
     {
       holdTtlMs: env.HOLD_TTL_SECONDS * 1_000,
