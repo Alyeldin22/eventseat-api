@@ -1,5 +1,18 @@
 # Progress log
 
+## 2026-12-11 - Day 5: algorithms, dynamic pricing and the waitlist
+
+**Built**
+
+- API: binary min-heap priority queue (`src/algorithms/minHeap.ts`) with O(n) Floyd heapify, `pushPop` for top-k and comparator helpers for stable tie-breaking; tested against a reference on 5 000 random operations.
+- Best adjacent seats (`src/algorithms/bestSeats.ts`): one sliding window per row with a running price sum, aisle-aware, scored by centrality, row depth, normalised price and a penalty for stranded single seats; the best block of each row goes through a size-k heap. Cross-checked against brute force on 200 random venues.
+- Dynamic pricing with the Strategy pattern (`src/modules/pricing/`): fixed, demand-based (binary search over occupancy steps), early-bird and last-minute strategies chosen per event and stored as a validated discriminated union; integer money math in basis points with a 10 % floor. Holds fix the live price per seat and keep the base price.
+- `GET /events/:id/pricing` (live price list with adjustments) and `GET /events/:id/best-seats?quantity=N` (seat-map adapter with per-layout row depth, category and budget filters).
+- Waitlist (`src/modules/waitlist/`): join / leave / my place / organizer queue / manual promote. The queue is heapified on demand (accessible needs first, then FIFO); released seats are offered first-fit to the front of the queue for `WAITLIST_OFFER_TTL_MINUTES`, triggered by a seat-release listener on `BookingService`. Partial unique index for one active entry per user and event; status-guarded transitions. Real-MongoDB tests for the repository.
+- Web: live price list with struck base prices, adjustment badges and a translated rule note; "find the best seats for N people" finder that puts a suggestion on the seat map; live-priced selection with savings or surcharge; base price at checkout; waitlist panel with position and offers; organizer pricing-rule form (percent fields, editable demand steps with an order validator). All copy in English and Arabic.
+
+**Next (Day 6)**: real time and tickets - Socket.io seat-status broadcasting (Observer), QR ticket generation, organizer check-in endpoint, notifications (including waitlist offers); Angular live seat-map updates, my tickets page with QR, organizer check-in screen.
+
 ## 2026-12-10 - Day 4: booking core
 
 **Built**
