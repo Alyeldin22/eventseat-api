@@ -19,6 +19,8 @@ import { EventService } from './modules/events/event.service.js';
 import type { EventDetails } from './modules/events/event.types.js';
 import { MongoEventRepository } from './modules/events/persistence/MongoEventRepository.js';
 import { PricingService } from './modules/pricing/pricing.service.js';
+import { BestSeatsService } from './modules/seating/bestSeats.service.js';
+import { SeatingController } from './modules/seating/seating.controller.js';
 import { HealthController } from './modules/health/health.controller.js';
 import { HealthService } from './modules/health/health.service.js';
 import { MongoUserRepository } from './modules/users/persistence/MongoUserRepository.js';
@@ -107,6 +109,14 @@ export function createContainer(env: Env): Container {
       cancellationCutoffMs: env.BOOKING_CANCELLATION_CUTOFF_HOURS * HOUR_MS,
     },
   );
+  const bestSeatsService = new BestSeatsService(
+    eventRepository,
+    venueRepository,
+    seatLockRepository,
+    pricingService,
+    systemClock,
+    env.HOLD_MAX_SEATS,
+  );
   const holdExpiry = new HoldExpiryJob(bookingService, logger, {
     intervalMs: env.HOLD_SWEEP_INTERVAL_SECONDS * 1_000,
     batchSize: HOLD_SWEEP_BATCH_SIZE,
@@ -129,6 +139,7 @@ export function createContainer(env: Env): Container {
       venues: new VenueController(venueService),
       events: new EventController(eventService),
       bookings: new BookingController(bookingService, systemClock),
+      seating: new SeatingController(bestSeatsService, pricingService),
     },
     guards: {
       authenticate: authenticate(accessTokens),

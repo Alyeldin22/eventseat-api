@@ -7,6 +7,8 @@ import { AuthController } from '../../src/modules/auth/auth.controller.js';
 import { BookingController } from '../../src/modules/bookings/booking.controller.js';
 import { BookingService } from '../../src/modules/bookings/booking.service.js';
 import { PricingService } from '../../src/modules/pricing/pricing.service.js';
+import { BestSeatsService } from '../../src/modules/seating/bestSeats.service.js';
+import { SeatingController } from '../../src/modules/seating/seating.controller.js';
 import { EventController } from '../../src/modules/events/event.controller.js';
 import { EventService } from '../../src/modules/events/event.service.js';
 import type { EventDetails } from '../../src/modules/events/event.types.js';
@@ -60,6 +62,7 @@ export function buildTestApp(options: TestAppOptions = {}): TestApp {
   };
   const bookings = new InMemoryBookingRepository();
   const locks = new InMemorySeatLockRepository();
+  const pricing = new PricingService(catalog.events, locks, auth.clock);
   const booking: BookingFixture = {
     bookings,
     locks,
@@ -68,11 +71,19 @@ export function buildTestApp(options: TestAppOptions = {}): TestApp {
       locks,
       catalog.events,
       catalog.venues,
-      new PricingService(catalog.events, locks, auth.clock),
+      pricing,
       auth.clock,
       HOLD_POLICY,
     ),
   };
+  const bestSeats = new BestSeatsService(
+    catalog.events,
+    catalog.venues,
+    locks,
+    pricing,
+    auth.clock,
+    HOLD_POLICY.maxSeatsPerHold,
+  );
   const app = createApp({
     logger: createLogger({ level: 'silent', pretty: false }),
     corsOrigins: ['http://localhost:4200'],
@@ -91,6 +102,7 @@ export function buildTestApp(options: TestAppOptions = {}): TestApp {
         new EventService(catalog.events, catalog.venues, auth.clock, catalog.cache),
       ),
       bookings: new BookingController(booking.service, auth.clock),
+      seating: new SeatingController(bestSeats, pricing),
     },
     guards: {
       authenticate: authenticate(auth.accessTokens),
