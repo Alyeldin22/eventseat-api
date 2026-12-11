@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { paginationQuerySchema } from '../../shared/http/pagination.js';
+import { pricingStrategyWithDefault } from '../pricing/pricing.schemas.js';
 import { csvOf, objectIdSchema } from '../../shared/http/schemas.js';
 import { EVENT_SORTS } from './event.repository.js';
 import { CURRENCIES, EventCategory, EventStatus } from './event.types.js';
@@ -17,6 +18,7 @@ const pricingSchema = z.object({
       ACCESSIBLE: minorUnits.optional(),
     })
     .strict(),
+  strategy: pricingStrategyWithDefault,
 });
 
 const tagsSchema = z

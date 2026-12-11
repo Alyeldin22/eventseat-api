@@ -98,7 +98,7 @@ describe('EventService', () => {
           category: 'COMEDY',
           startsAt: inDays(3),
           endsAt: inDays(3, 21),
-          pricing: { currency: 'EGP', tiers: { STANDARD: 20_000 } },
+          pricing: { currency: 'EGP', tiers: { STANDARD: 20_000 }, strategy: { type: 'FIXED' } },
           tags: ['comedy'],
         }),
       );
@@ -232,7 +232,11 @@ describe('EventService', () => {
       const event = await c.eventService.create(organizer, eventInput(venue.id));
 
       const updated = await c.eventService.update(organizer, event.id, {
-        pricing: { currency: 'USD', tiers: { STANDARD: 3_000, VIP: 1_500 } },
+        pricing: {
+          currency: 'USD',
+          tiers: { STANDARD: 3_000, VIP: 1_500 },
+          strategy: { type: 'FIXED' },
+        },
         tags: ['jazz'],
       });
       expect(updated).toMatchObject({ priceFrom: 1_500, tags: ['jazz'] });

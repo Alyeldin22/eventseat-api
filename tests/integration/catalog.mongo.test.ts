@@ -58,7 +58,7 @@ describe.runIf(uri)('catalog repositories (real MongoDB)', () => {
     },
     startsAt: at(10, 18),
     endsAt: at(10, 21),
-    pricing: { currency: 'EGP', tiers: { STANDARD: 10_000 } },
+    pricing: { currency: 'EGP', tiers: { STANDARD: 10_000 }, strategy: { type: 'FIXED' } },
     priceFrom: 10_000,
     imageUrl: null,
     tags: [],
@@ -133,7 +133,24 @@ describe.runIf(uri)('catalog repositories (real MongoDB)', () => {
 
       expect(found?.venue.id).toBe(venue.id);
       expect(found?.organizerId).toBe(ownerId);
-      expect(found?.pricing).toEqual({ currency: 'EGP', tiers: { STANDARD: 10_000 } });
+      expect(found?.pricing).toEqual({
+        currency: 'EGP',
+        tiers: { STANDARD: 10_000 },
+        strategy: { type: 'FIXED' },
+      });
+    });
+
+    it('round-trips the pricing strategy and reads legacy events as fixed-price', async () => {
+      const strategy = {
+        type: 'DEMAND' as const,
+        steps: [{ occupancy: 0.5, adjustmentBps: 1_500 }],
+      };
+      const base = newEvent(venue);
+      const created = await events.create({ ...base, pricing: { ...base.pricing, strategy } });
+      expect((await events.findById(created.id))?.pricing.strategy).toEqual(strategy);
+
+      await EventModel.updateOne({ _id: created.id }, { $unset: { 'pricing.strategy': 1 } });
+      expect((await events.findById(created.id))?.pricing.strategy).toEqual({ type: 'FIXED' });
     });
 
     it('filters by status, category, city, dates, price and text, then sorts and paginates', async () => {

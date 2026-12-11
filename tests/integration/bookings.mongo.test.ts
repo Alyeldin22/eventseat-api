@@ -259,7 +259,7 @@ describe.runIf(uri)('bookings (real MongoDB)', () => {
         },
         startsAt: later(60 * 24),
         endsAt: later(60 * 26),
-        pricing: { currency: 'EGP', tiers: { STANDARD: 20_000 } },
+        pricing: { currency: 'EGP', tiers: { STANDARD: 20_000 }, strategy: { type: 'FIXED' } },
         priceFrom: 20_000,
         imageUrl: null,
         tags: [],

@@ -30,7 +30,7 @@ describe('event pricing helpers', () => {
 
   it('finds the cheapest tier', () => {
     expect(lowestPrice(pricing)).toBe(300);
-    expect(lowestPrice({ currency: 'EGP', tiers: { STANDARD: 0 } })).toBe(0);
+    expect(lowestPrice({ tiers: { STANDARD: 0 } })).toBe(0);
   });
 
   it('falls back to STANDARD for categories without their own price', () => {

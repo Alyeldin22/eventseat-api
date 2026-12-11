@@ -1,3 +1,4 @@
+import type { PricingStrategyConfig } from '../pricing/pricing.types.js';
 import type { LayoutType, PublicVenue, SeatCategory } from '../venues/venue.types.js';
 
 export const EventCategory = {
@@ -26,11 +27,13 @@ export type Currency = (typeof CURRENCIES)[number];
 /**
  * Ticket prices in minor units (piastres, cents) to avoid floating-point
  * money. STANDARD is required; a category without its own price falls back
- * to STANDARD.
+ * to STANDARD. The tiers are base prices; `strategy` decides how they move
+ * with demand and time (see `modules/pricing`).
  */
 export interface EventPricing {
   currency: Currency;
   tiers: Partial<Record<SeatCategory, number>> & { STANDARD: number };
+  strategy: PricingStrategyConfig;
 }
 
 /** Denormalised venue fields so event lists can filter and display without a join. */
@@ -128,11 +131,11 @@ export function toPublicEvent(event: Event): PublicEvent {
   };
 }
 
-export function lowestPrice(pricing: EventPricing): number {
+export function lowestPrice(pricing: Pick<EventPricing, 'tiers'>): number {
   return Math.min(...Object.values(pricing.tiers).filter((value) => value !== undefined));
 }
 
-/** Price of one seat category, falling back to STANDARD. */
-export function priceFor(pricing: EventPricing, category: SeatCategory): number {
+/** Base price of one seat category, falling back to STANDARD. */
+export function priceFor(pricing: Pick<EventPricing, 'tiers'>, category: SeatCategory): number {
   return pricing.tiers[category] ?? pricing.tiers.STANDARD;
 }

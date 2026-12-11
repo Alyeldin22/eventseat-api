@@ -1,4 +1,5 @@
 import { model, Schema, type Types } from 'mongoose';
+import { FIXED_PRICING } from '../../pricing/pricing.types.js';
 import { LAYOUT_TYPES } from '../../venues/venue.types.js';
 import {
   CURRENCIES,
@@ -35,6 +36,8 @@ const eventSchema = new Schema(
         VIP: price,
         ACCESSIBLE: price,
       },
+      // A small discriminated union validated by Zod at the API boundary.
+      strategy: { type: Schema.Types.Mixed, default: () => ({ ...FIXED_PRICING }) },
     },
     priceFrom: { type: Number, required: true, min: 0 },
     imageUrl: { type: String, default: null },

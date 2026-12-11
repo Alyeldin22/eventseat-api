@@ -2,6 +2,7 @@ import type { FilterQuery, SortOrder } from 'mongoose';
 import { isValidObjectId } from '../../../infrastructure/database/mongoErrors.js';
 import { type Page, type PageRequest, pageOffset } from '../../../shared/http/pagination.js';
 import { escapeRegex } from '../../../shared/utils/escapeRegex.js';
+import { FIXED_PRICING } from '../../pricing/pricing.types.js';
 import type { EventFilter, EventRepository, EventSort } from '../event.repository.js';
 import {
   type Event,
@@ -20,12 +21,17 @@ const SORTS: Readonly<Record<EventSort, Record<string, SortOrder>>> = {
   newest: { createdAt: -1, _id: -1 },
 };
 
-/** Drops unset tiers that Mongoose materialises as `undefined`/`null`. */
-function cleanPricing(pricing: EventPricing): EventPricing {
+/**
+ * Drops unset tiers that Mongoose materialises as `undefined`/`null`, and
+ * gives events stored before dynamic pricing the fixed strategy.
+ */
+function cleanPricing(
+  pricing: Partial<EventPricing> & Pick<EventPricing, 'currency' | 'tiers'>,
+): EventPricing {
   const tiers = Object.fromEntries(
     Object.entries(pricing.tiers).filter(([, value]) => typeof value === 'number'),
   ) as EventPricing['tiers'];
-  return { currency: pricing.currency, tiers };
+  return { currency: pricing.currency, tiers, strategy: pricing.strategy ?? { ...FIXED_PRICING } };
 }
 
 function toEvent(doc: EventDocument): Event {

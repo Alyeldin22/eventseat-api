@@ -41,7 +41,11 @@ export function eventInput(
     venueId,
     startsAt: inDays(10),
     endsAt: inDays(10, 22),
-    pricing: { currency: 'EGP', tiers: { STANDARD: 50_000, PREMIUM: 90_000, VIP: 150_000 } },
+    pricing: {
+      currency: 'EGP',
+      tiers: { STANDARD: 50_000, PREMIUM: 90_000, VIP: 150_000 },
+      strategy: { type: 'FIXED' },
+    },
     imageUrl: null,
     tags: ['jazz', 'live'],
     publish: true,
