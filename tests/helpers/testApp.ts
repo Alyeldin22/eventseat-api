@@ -9,6 +9,9 @@ import { BookingService } from '../../src/modules/bookings/booking.service.js';
 import { PricingService } from '../../src/modules/pricing/pricing.service.js';
 import { BestSeatsService } from '../../src/modules/seating/bestSeats.service.js';
 import { SeatingController } from '../../src/modules/seating/seating.controller.js';
+import { WaitlistController } from '../../src/modules/waitlist/waitlist.controller.js';
+import { WaitlistService } from '../../src/modules/waitlist/waitlist.service.js';
+import { InMemoryWaitlistRepository } from './waitlistFakes.js';
 import { EventController } from '../../src/modules/events/event.controller.js';
 import { EventService } from '../../src/modules/events/event.service.js';
 import type { EventDetails } from '../../src/modules/events/event.types.js';
@@ -32,7 +35,15 @@ export interface TestApp {
   auth: AuthFixture;
   catalog: CatalogFixture;
   booking: BookingFixture;
+  waitlist: WaitlistFixture;
 }
+
+export interface WaitlistFixture {
+  entries: InMemoryWaitlistRepository;
+  service: WaitlistService;
+}
+
+export const WAITLIST_OFFER_TTL_MS = 30 * 60 * 1_000;
 
 export interface BookingFixture {
   bookings: InMemoryBookingRepository;
@@ -76,6 +87,19 @@ export function buildTestApp(options: TestAppOptions = {}): TestApp {
       HOLD_POLICY,
     ),
   };
+  const waitlistEntries = new InMemoryWaitlistRepository();
+  const waitlist: WaitlistFixture = {
+    entries: waitlistEntries,
+    service: new WaitlistService(waitlistEntries, catalog.events, locks, auth.clock, {
+      offerTtlMs: WAITLIST_OFFER_TTL_MS,
+      maxQuantity: HOLD_POLICY.maxSeatsPerHold,
+    }),
+  };
+  booking.service.onSeatsReleased({
+    seatsReleased: async (eventId) => {
+      await waitlist.service.promote(eventId);
+    },
+  });
   const bestSeats = new BestSeatsService(
     catalog.events,
     catalog.venues,
@@ -103,6 +127,7 @@ export function buildTestApp(options: TestAppOptions = {}): TestApp {
       ),
       bookings: new BookingController(booking.service, auth.clock),
       seating: new SeatingController(bestSeats, pricing),
+      waitlist: new WaitlistController(waitlist.service),
     },
     guards: {
       authenticate: authenticate(auth.accessTokens),
@@ -113,5 +138,5 @@ export function buildTestApp(options: TestAppOptions = {}): TestApp {
       }),
     },
   });
-  return { app, database, auth, catalog, booking };
+  return { app, database, auth, catalog, booking, waitlist };
 }

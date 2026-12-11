@@ -37,6 +37,11 @@ export interface BookingPolicy {
 const MAX_TRANSITION_ATTEMPTS = 3;
 const DEFAULT_SWEEP_BATCH = 100;
 
+/** Told whenever seats of an event become free again (a release, a cancellation or an expiry). */
+export interface SeatReleaseListener {
+  seatsReleased(eventId: string): Promise<void>;
+}
+
 export interface ExpirySweepResult {
   expired: number;
   skipped: number;
@@ -56,6 +61,8 @@ export interface ExpirySweepResult {
  * What each status allows is decided by the State objects in `state/`.
  */
 export class BookingService {
+  private readonly releaseListeners: SeatReleaseListener[] = [];
+
   constructor(
     private readonly bookings: BookingRepository,
     private readonly locks: SeatLockRepository,
@@ -65,6 +72,11 @@ export class BookingService {
     private readonly clock: Clock,
     private readonly policy: BookingPolicy,
   ) {}
+
+  /** Registers a listener for released seats (the waitlist uses this to make offers). */
+  onSeatsReleased(listener: SeatReleaseListener): void {
+    this.releaseListeners.push(listener);
+  }
 
   /** Holds seats for the caller. All requested seats are held, or none. */
   async hold(actor: AuthPrincipal, input: HoldSeatsInput): Promise<PublicBooking> {
@@ -227,6 +239,7 @@ export class BookingService {
     switch (transition.seats) {
       case 'RELEASE':
         await this.locks.release(booking.id);
+        await this.notifyReleased(booking.event.id);
         return booking;
       case 'NONE':
         return booking;
@@ -244,6 +257,17 @@ export class BookingService {
           details: { expiresAt: booking.expiresAt.toISOString() },
         });
       }
+    }
+  }
+
+  /**
+   * The release has already happened; a failing listener must not turn it
+   * into an error for the buyer, so listeners own their error handling and
+   * anything they throw is contained here.
+   */
+  private async notifyReleased(eventId: string): Promise<void> {
+    for (const listener of this.releaseListeners) {
+      await listener.seatsReleased(eventId).catch(() => undefined);
     }
   }
 

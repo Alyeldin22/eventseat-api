@@ -8,6 +8,8 @@ import { eventRoutes } from './modules/events/event.routes.js';
 import type { HealthController } from './modules/health/health.controller.js';
 import { healthRoutes } from './modules/health/health.routes.js';
 import type { SeatingController } from './modules/seating/seating.controller.js';
+import type { WaitlistController } from './modules/waitlist/waitlist.controller.js';
+import { waitlistRoutes } from './modules/waitlist/waitlist.routes.js';
 import type { UserController } from './modules/users/user.controller.js';
 import { userRoutes } from './modules/users/user.routes.js';
 import type { VenueController } from './modules/venues/venue.controller.js';
@@ -21,6 +23,7 @@ export interface Controllers {
   events: EventController;
   bookings: BookingController;
   seating: SeatingController;
+  waitlist: WaitlistController;
 }
 
 export interface Guards {
@@ -42,6 +45,7 @@ export function apiRouter(controllers: Controllers, guards: Guards): Router {
   router.get('/events/:id/seats', guards.optionalAuthenticate, controllers.bookings.availability);
   router.get('/events/:id/pricing', guards.optionalAuthenticate, controllers.seating.prices);
   router.get('/events/:id/best-seats', guards.optionalAuthenticate, controllers.seating.suggest);
+  router.use('/events/:id/waitlist', waitlistRoutes(controllers.waitlist, guards));
   router.use('/events', eventRoutes(controllers.events, guards));
   router.use('/bookings', bookingRoutes(controllers.bookings, guards));
   return router;

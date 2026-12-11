@@ -21,6 +21,9 @@ import { MongoEventRepository } from './modules/events/persistence/MongoEventRep
 import { PricingService } from './modules/pricing/pricing.service.js';
 import { BestSeatsService } from './modules/seating/bestSeats.service.js';
 import { SeatingController } from './modules/seating/seating.controller.js';
+import { MongoWaitlistRepository } from './modules/waitlist/persistence/MongoWaitlistRepository.js';
+import { WaitlistController } from './modules/waitlist/waitlist.controller.js';
+import { WaitlistService } from './modules/waitlist/waitlist.service.js';
 import { HealthController } from './modules/health/health.controller.js';
 import { HealthService } from './modules/health/health.service.js';
 import { MongoUserRepository } from './modules/users/persistence/MongoUserRepository.js';
@@ -35,7 +38,8 @@ import { systemClock } from './shared/time/clock.js';
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
 const HOUR_MS = 60 * 60 * 1_000;
-const FIFTEEN_MINUTES_MS = 15 * 60 * 1_000;
+const MINUTE_MS = 60 * 1_000;
+const FIFTEEN_MINUTES_MS = 15 * MINUTE_MS;
 const HOLD_SWEEP_BATCH_SIZE = 200;
 
 export interface Container extends AppDependencies {
@@ -109,6 +113,25 @@ export function createContainer(env: Env): Container {
       cancellationCutoffMs: env.BOOKING_CANCELLATION_CUTOFF_HOURS * HOUR_MS,
     },
   );
+  const waitlistService = new WaitlistService(
+    new MongoWaitlistRepository(),
+    eventRepository,
+    seatLockRepository,
+    systemClock,
+    { offerTtlMs: env.WAITLIST_OFFER_TTL_MINUTES * MINUTE_MS, maxQuantity: env.HOLD_MAX_SEATS },
+  );
+  bookingService.onSeatsReleased({
+    seatsReleased: async (eventId) => {
+      try {
+        const offered = await waitlistService.promote(eventId);
+        if (offered.length > 0) {
+          logger.info({ eventId, offers: offered.length }, 'waitlist offers made');
+        }
+      } catch (error) {
+        logger.warn({ err: error, eventId }, 'waitlist promotion failed');
+      }
+    },
+  });
   const bestSeatsService = new BestSeatsService(
     eventRepository,
     venueRepository,
@@ -140,6 +163,7 @@ export function createContainer(env: Env): Container {
       events: new EventController(eventService),
       bookings: new BookingController(bookingService, systemClock),
       seating: new SeatingController(bestSeatsService, pricingService),
+      waitlist: new WaitlistController(waitlistService),
     },
     guards: {
       authenticate: authenticate(accessTokens),

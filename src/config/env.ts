@@ -37,6 +37,7 @@ const envSchema = z.object({
   HOLD_MAX_SEATS: z.coerce.number().int().min(1).max(50).default(10),
   HOLD_SWEEP_INTERVAL_SECONDS: z.coerce.number().int().min(1).max(3_600).default(30),
   BOOKING_CANCELLATION_CUTOFF_HOURS: z.coerce.number().int().min(0).max(720).default(24),
+  WAITLIST_OFFER_TTL_MINUTES: z.coerce.number().int().min(1).max(1_440).default(30),
 });
 
 export type Env = Readonly<z.output<typeof envSchema>>;

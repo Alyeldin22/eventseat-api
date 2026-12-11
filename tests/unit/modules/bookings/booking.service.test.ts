@@ -315,6 +315,43 @@ describe('BookingService', () => {
     });
   });
 
+  describe('seat release listeners', () => {
+    it('are told about cancellations and expiries, and cannot break them', async () => {
+      const released: string[] = [];
+      service.onSeatsReleased({
+        seatsReleased: () => Promise.reject(new Error('listener down')),
+      });
+      service.onSeatsReleased({
+        seatsReleased: (eventId) => {
+          released.push(eventId);
+          return Promise.resolve();
+        },
+      });
+
+      const first = await hold(attendee, ['ORC-A-1']);
+      await expect(service.cancel(attendee, first.id)).resolves.toMatchObject({
+        status: 'CANCELLED',
+      });
+      await hold(rival, ['ORC-A-2']);
+      c.clock.advance(11 * MINUTE);
+      await service.expireDueHolds();
+      expect(released).toEqual([event.id, event.id]);
+    });
+
+    it('are not told when a hold is confirmed', async () => {
+      const released: string[] = [];
+      service.onSeatsReleased({
+        seatsReleased: (eventId) => {
+          released.push(eventId);
+          return Promise.resolve();
+        },
+      });
+      const held = await hold(attendee, ['ORC-A-1']);
+      await service.confirm(attendee, held.id);
+      expect(released).toEqual([]);
+    });
+  });
+
   describe('expireDueHolds', () => {
     it('expires only holds that ran out and frees their seats', async () => {
       const a = await hold(attendee, ['ORC-A-1']);

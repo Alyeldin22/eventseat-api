@@ -7,6 +7,7 @@ import { SeatLockModel } from '../modules/bookings/persistence/seatLock.model.js
 import { EventModel } from '../modules/events/persistence/event.model.js';
 import { UserModel } from '../modules/users/persistence/user.model.js';
 import { VenueModel } from '../modules/venues/persistence/venue.model.js';
+import { WaitlistEntryModel } from '../modules/waitlist/persistence/waitlistEntry.model.js';
 import { createLogger } from '../shared/logger/logger.js';
 
 /**
@@ -24,6 +25,7 @@ const MODELS = [
   EventModel,
   BookingModel,
   SeatLockModel,
+  WaitlistEntryModel,
 ] as const;
 
 async function main(): Promise<void> {
