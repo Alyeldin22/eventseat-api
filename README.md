@@ -108,6 +108,12 @@ List endpoints return `meta.pagination: { page, limit, total, totalPages }`. Boo
 - **Hold expiry**: checked at checkout, enforced by lock takeover, swept by a background job every `HOLD_SWEEP_INTERVAL_SECONDS`, and applied lazily on read. Holds end no later than the event start.
 - Settings: `HOLD_TTL_SECONDS` (600), `HOLD_MAX_SEATS` (10), `HOLD_SWEEP_INTERVAL_SECONDS` (30), `BOOKING_CANCELLATION_CUTOFF_HOURS` (24). Payment is simulated: confirming completes the booking.
 
+## Pricing, best seats and the waitlist
+
+- **Dynamic pricing (Strategy pattern)**: each event picks `FIXED`, `DEMAND` (price steps as occupancy rises), `EARLY_BIRD` (discount until N days before) or `LAST_MINUTE` (discount in the last N hours while the event is not nearly full). `GET /events/:id/pricing` returns every tier with its base price, current price and the adjustments that apply; the price is fixed per seat when it is held.
+- **Best seats for a group**: `GET /events/:id/best-seats?quantity=4&category=VIP,PREMIUM&maxPrice=50000` runs a sliding window over every row and scores each block of adjacent free seats by centrality, row, price and stranded single seats; the top suggestions (one per row) come from a size-k heap.
+- **Waitlist (binary min-heap)**: `POST /events/:id/waitlist` with `{ quantity, accessible }`, `GET|DELETE /events/:id/waitlist/me`; organizers see the queue at `GET /events/:id/waitlist` and can `POST .../promote`. When seats are released, they are offered to the front of the queue (accessible needs first, then first come, first served) for `WAITLIST_OFFER_TTL_MINUTES` (30).
+
 ## Architecture
 
 Routes → controllers → services → repositories → Mongoose models, wired by constructor injection in [`src/container.ts`](src/container.ts). Details, design patterns and algorithms: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -118,7 +124,7 @@ src/
   infrastructure/   MongoDB connection (Singleton)
   middleware/       request context, auth, role guard, rate limit, 404, error handler
   modules/<feature> routes · controller · service · repository · types · persistence/
-  algorithms/       pure data structures and algorithms (LRU cache, time windows, ...)
+  algorithms/       pure data structures and algorithms (LRU cache, time windows, min-heap, best seats)
   scripts/          one-off CLI scripts (seed:admin, seed:demo, db:indexes)
   shared/           errors, http envelope + validation, logger, time, utils
   app.ts            Express app factory

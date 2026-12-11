@@ -179,6 +179,53 @@ Decisions:
 - **Countdowns use server time.** Booking responses carry `meta.serverTime`, so clients can correct for a device clock that is off.
 - **Indexes in production.** `autoIndex` is off in production, so `npm run db:indexes` creates every index once per release. The unique seat-lock index is load-bearing: without it, double-selling becomes possible.
 
+## Dynamic pricing, best seats and the waitlist
+
+```mermaid
+flowchart LR
+  subgraph pricing [Strategy pattern]
+    cfg["event.pricing.strategy<br/>(FIXED / DEMAND / EARLY_BIRD / LAST_MINUTE)"] --> pick["pricingStrategyFor()"]
+    pick --> s["PricingStrategy.adjustments(now, startsAt, occupancy)"]
+  end
+  locks[("seatlocks<br/>countActive")] --> occ[occupancy]
+  occ --> s
+  s --> calc["applyAdjustments()<br/>basis points, floor 10 %"]
+  calc --> quote["PricingService.quoteEvent()"]
+  quote --> hold["BookingService.hold<br/>(price fixed per seat)"]
+  quote --> list["GET /events/:id/pricing"]
+  quote --> best["BestSeatsService"]
+  best --> sw["findBestSeats()<br/>sliding window per row + top-k heap"]
+  release["cancel / expire<br/>(seats released)"] --> wl["WaitlistService.promote()"]
+  wl --> heap["planOffers()<br/>min-heap: accessible, then FIFO"]
+```
+
+| Piece                                                          | File                                                                                    |
+| -------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Strategy interface and the four strategies                     | `src/modules/pricing/strategies/` (`PricingStrategy.ts`, `DemandPricingStrategy.ts`, …) |
+| Strategy selection (exhaustive over the config union)          | `src/modules/pricing/strategies/index.ts` (`pricingStrategyFor`)                        |
+| Money math in basis points, rounding and the 10 % floor        | `src/modules/pricing/priceCalculator.ts`                                                |
+| Strategy config validation (discriminated union)               | `src/modules/pricing/pricing.schemas.ts`                                                |
+| Live quotes from occupancy + clock                             | `src/modules/pricing/pricing.service.ts`                                                |
+| Best adjacent seats (pure algorithm)                           | `src/algorithms/bestSeats.ts`                                                           |
+| Venue → candidate rows (row depth per layout, aisles, filters) | `src/modules/seating/seatCandidates.ts`                                                 |
+| Suggestions endpoint                                           | `src/modules/seating/bestSeats.service.ts`, `seating.controller.ts`                     |
+| Binary min-heap priority queue                                 | `src/algorithms/minHeap.ts`                                                             |
+| Queue order, positions, first-fit offers                       | `src/modules/waitlist/waitlistQueue.ts`                                                 |
+| Waitlist lifecycle, offers on release                          | `src/modules/waitlist/waitlist.service.ts`                                              |
+| One active entry per user and event (partial unique index)     | `src/modules/waitlist/persistence/waitlistEntry.model.ts`                               |
+
+Decisions:
+
+- **One strategy per event, stored as data.** `event.pricing.strategy` is a small discriminated union validated by Zod; `pricingStrategyFor` turns it into a strategy object. The `switch` is exhaustive, so adding a strategy type without handling it is a compile error. `FixedPricingStrategy` is a null object, so callers never branch on "is dynamic pricing on?". Events stored before Day 5 read back as `FIXED`.
+- **Integers all the way.** Tier prices are minor units and adjustments are basis points; they add up (no compounding), the total is floored at 10 % of the base price and the result is rounded once, half up. Responses carry `basePrice`, `price` and the `adjustments`, so the client can show a breakdown and translate each line by its code.
+- **Occupancy is live.** It is held + sold seats / capacity, counted on the seat-lock collection with the same filter as availability. The demand strategy finds its step with a binary search over the sorted thresholds.
+- **The price is fixed at hold time.** `BookingService.hold` evaluates the strategy once; each booked seat keeps `basePrice` and `price`, so a buyer is not surprised at checkout if demand moves.
+- **Best seats in O(S log k).** Each row is scanned once with a sliding window that keeps a running price sum; a window is a candidate only if its seats are free, match the buyer's filters and are not split by an aisle. Each window is scored in O(1) by centrality, row depth (the caller decides what "front" means per layout: one ranking from the stage for theatres, per stand for stadiums), normalised price, and a penalty for each single seat it would strand. The best window of each row goes through a size-k min-heap (`pushPop`), so the result is k genuinely different options without sorting every row. A brute-force cross-check runs in the tests on 200 random venues.
+- **Suggestions are advice.** They do not lock anything; the buyer holds them through `POST /bookings`, which re-checks availability and price.
+- **Waitlist as a heap built on demand.** Entries are documents; each operation loads an event's active entries and heapifies them in O(n) (Floyd), so every API instance agrees on the order without shared memory. The order is accessible needs first, then join time, then id (a total order, so it is the same on every run). Positions are an O(n) count, not a sort.
+- **Offers on release.** `BookingService` notifies registered `SeatReleaseListener`s after a cancellation or expiry; the composition root connects it to `WaitlistService.promote`. Free seats = capacity − taken − seats promised to unexpired offers. Entries are popped in queue order; a group that does not fit is passed over (it keeps its place), so a smaller group behind it can use seats that would otherwise stay empty. An offer is a priority window (`WAITLIST_OFFER_TTL_MINUTES`), not a hold: the seat-lock rules stay the only thing that can reserve a seat. Day 6 adds the notification that tells the buyer.
+- **Status-guarded updates.** Waitlist transitions are `findOneAndUpdate({ _id, status: from })`, so a buyer leaving and an offer being made cannot both apply. A partial unique index on `{ eventId, userId }` where `active: true` allows one live entry per user and event while keeping history.
+
 ## Design patterns
 
 | Pattern                                                          | Where                                                                                                                                                                                                                                                                                                                                                                                                                                     | Status              |
@@ -188,7 +235,7 @@ Decisions:
 | Repository                                                       | `src/modules/users/user.repository.ts` → `persistence/MongoUserRepository.ts`; `src/modules/auth/refreshToken.repository.ts` → `persistence/MongoRefreshTokenRepository.ts`; `src/modules/venues/venue.repository.ts`, `src/modules/events/event.repository.ts`, `src/modules/bookings/booking.repository.ts` and `src/modules/bookings/seatLock.repository.ts` → `persistence/Mongo*Repository.ts` (in-memory fakes in `tests/helpers/`) | Implemented (Day 2) |
 | Factory (venue / seat-map layouts)                               | `src/modules/venues/layouts/SeatLayoutFactory.ts` (builders: `TheaterLayoutBuilder.ts`, `StadiumLayoutBuilder.ts`, `FlatLayoutBuilder.ts`)                                                                                                                                                                                                                                                                                                | Implemented (Day 3) |
 | State (booking lifecycle Held → Confirmed → Cancelled / Expired) | `src/modules/bookings/state/` (`BookingState.ts` base, `HeldState.ts`, `ConfirmedState.ts`, `CancelledState.ts`, `ExpiredState.ts`, lookup in `index.ts`); applied by `src/modules/bookings/booking.service.ts`                                                                                                                                                                                                                           | Implemented (Day 4) |
-| Strategy (pricing)                                               | `src/modules/pricing/strategies/`                                                                                                                                                                                                                                                                                                                                                                                                         | Day 5               |
+| Strategy (pricing)                                               | `src/modules/pricing/strategies/` (`PricingStrategy.ts` interface; `FixedPricingStrategy.ts`, `DemandPricingStrategy.ts`, `EarlyBirdPricingStrategy.ts`, `LastMinutePricingStrategy.ts`; selected per event by `pricingStrategyFor` in `index.ts`); used by `src/modules/pricing/pricing.service.ts`                                                                                                                                      | Implemented (Day 5) |
 | Observer (real-time seat events)                                 | `src/modules/realtime/`                                                                                                                                                                                                                                                                                                                                                                                                                   | Day 6               |
 
 ## Data structures and algorithms
@@ -199,8 +246,8 @@ Each lives in its own pure, unit-tested module under `src/algorithms/`.
 | ----------------------------------------------- | ------------------------------ | --------------------------------------------------------------------------- |
 | LRU cache (hash map + doubly linked list, TTL)  | `src/algorithms/lruCache.ts`   | Implemented (Day 3): event-page cache in `EventService`                     |
 | Interval / time-window checks for hold expiry   | `src/algorithms/timeWindow.ts` | Implemented (Day 4): hold windows in `BookingService` and the State objects |
-| Sliding-window best adjacent seats with scoring | `src/algorithms/bestSeats.ts`  | Day 5                                                                       |
-| Binary min-heap priority queue (waitlist)       | `src/algorithms/minHeap.ts`    | Day 5                                                                       |
+| Sliding-window best adjacent seats with scoring | `src/algorithms/bestSeats.ts`  | Implemented (Day 5): `BestSeatsService` (`GET /events/:id/best-seats`)      |
+| Binary min-heap priority queue (waitlist)       | `src/algorithms/minHeap.ts`    | Implemented (Day 5): waitlist order and offers, top-k best seats            |
 
 ## Testing
 
@@ -209,4 +256,6 @@ Each lives in its own pure, unit-tested module under `src/algorithms/`.
 - `tests/integration/auth.test.ts` - the whole auth flow over HTTP (cookies, rotation, reuse, roles) with in-memory repositories.
 - `tests/integration/catalog.test.ts` - venues and events over HTTP: organizer lifecycle, visibility of drafts, filters, pagination, schedule conflicts.
 - `tests/integration/bookings.test.ts` - the booking flow over HTTP: seat map, hold, conflicts, checkout, expiry, cancellation, privacy.
-- `tests/integration/mongo.test.ts`, `tests/integration/auth.mongo.test.ts`, `tests/integration/catalog.mongo.test.ts`, `tests/integration/bookings.mongo.test.ts` - run against a real MongoDB when `MONGODB_URI` is set (the CI service container): unique indexes, atomic rotation under concurrency, TTL index, catalogue filters/sorts, the venue overlap query, and for bookings: 25 buyers racing for one seat, overlapping multi-seat requests, expired-hold takeover, all-or-nothing sales, version-checked transitions and the end-to-end hold + checkout race.
+- `tests/integration/seating.test.ts`, `tests/integration/waitlist.test.ts` - live price lists, best-seat suggestions, and the waitlist from joining to an automatic offer after a cancellation.
+- `tests/unit/algorithms/*` - the heap against a reference on 5 000 random operations and an O(n) heapify bound; best seats against a brute-force search on 200 random venues, plus aisles, stranded seats, ties and filters.
+- `tests/integration/mongo.test.ts`, `tests/integration/auth.mongo.test.ts`, `tests/integration/catalog.mongo.test.ts`, `tests/integration/bookings.mongo.test.ts`, `tests/integration/waitlist.mongo.test.ts` - run against a real MongoDB when `MONGODB_URI` is set (the CI service container): unique indexes, atomic rotation under concurrency, TTL index, catalogue filters/sorts, the venue overlap query, and for bookings: 25 buyers racing for one seat, overlapping multi-seat requests, expired-hold takeover, all-or-nothing sales, version-checked transitions and the end-to-end hold + checkout race.
