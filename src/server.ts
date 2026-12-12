@@ -7,7 +7,7 @@ import { createContainer, type Container } from './container.js';
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 
 function registerShutdown(server: Server, container: Container): void {
-  const { logger, database, jobs } = container;
+  const { logger, database, jobs, realtime } = container;
   let shuttingDown = false;
 
   const shutdown = (signal: NodeJS.Signals): void => {
@@ -20,6 +20,8 @@ function registerShutdown(server: Server, container: Container): void {
       process.exit(1);
     }, SHUTDOWN_TIMEOUT_MS).unref();
 
+    // Closing the socket server also ends its connections, which lets server.close finish.
+    void realtime.close();
     server.close(() => {
       jobs.holdExpiry
         .stop()
@@ -50,6 +52,7 @@ async function bootstrap(): Promise<void> {
 
   const app = createApp(container);
   const server = app.listen(env.PORT);
+  container.realtime.attach(server);
   server.on('listening', () => {
     container.logger.info({ port: env.PORT, env: env.NODE_ENV }, 'EventSeat API listening');
   });

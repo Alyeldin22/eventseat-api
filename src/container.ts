@@ -35,6 +35,8 @@ import { SeatLayoutFactory } from './modules/venues/layouts/SeatLayoutFactory.js
 import { MongoVenueRepository } from './modules/venues/persistence/MongoVenueRepository.js';
 import { VenueController } from './modules/venues/venue.controller.js';
 import { VenueService } from './modules/venues/venue.service.js';
+import { SeatStatusBroadcaster } from './realtime/SeatStatusBroadcaster.js';
+import { SocketGateway } from './realtime/SocketGateway.js';
 import { DomainEventBus } from './shared/events/DomainEventBus.js';
 import { createLogger } from './shared/logger/logger.js';
 import { systemClock } from './shared/time/clock.js';
@@ -51,6 +53,7 @@ export type DomainEvents = BookingEventMap;
 export interface Container extends AppDependencies {
   env: Env;
   database: MongoConnection;
+  realtime: SocketGateway;
   jobs: {
     holdExpiry: HoldExpiryJob;
   };
@@ -130,6 +133,10 @@ export function createContainer(env: Env): Container {
     systemClock,
     { offerTtlMs: env.WAITLIST_OFFER_TTL_MINUTES * MINUTE_MS, maxQuantity: env.HOLD_MAX_SEATS },
   );
+  const realtime = new SocketGateway(accessTokens, logger, { corsOrigins: env.CORS_ORIGINS });
+
+  // Observers of booking events (Observer pattern).
+  new SeatStatusBroadcaster(realtime).subscribe(domainEvents);
   new WaitlistPromoter(waitlistService, logger).subscribe(domainEvents);
   const bestSeatsService = new BestSeatsService(
     eventRepository,
@@ -148,6 +155,7 @@ export function createContainer(env: Env): Container {
     env,
     logger,
     database,
+    realtime,
     jobs: { holdExpiry },
     corsOrigins: env.CORS_ORIGINS,
     controllers: {
