@@ -26,6 +26,14 @@ import { MongoWaitlistRepository } from './modules/waitlist/persistence/MongoWai
 import { WaitlistController } from './modules/waitlist/waitlist.controller.js';
 import { WaitlistService } from './modules/waitlist/waitlist.service.js';
 import { WaitlistPromoter } from './modules/waitlist/WaitlistPromoter.js';
+import { CheckInService } from './modules/tickets/checkIn.service.js';
+import { MongoTicketRepository } from './modules/tickets/persistence/MongoTicketRepository.js';
+import { TicketCodec } from './modules/tickets/security/TicketCodec.js';
+import { CheckInController, TicketController } from './modules/tickets/ticket.controller.js';
+import type { TicketEventMap } from './modules/tickets/ticket.events.js';
+import { TicketService } from './modules/tickets/ticket.service.js';
+import { TicketIssuer } from './modules/tickets/TicketIssuer.js';
+import { QrCodeRenderer } from './modules/tickets/TicketQrRenderer.js';
 import { HealthController } from './modules/health/health.controller.js';
 import { HealthService } from './modules/health/health.service.js';
 import { MongoUserRepository } from './modules/users/persistence/MongoUserRepository.js';
@@ -48,7 +56,7 @@ const FIFTEEN_MINUTES_MS = 15 * MINUTE_MS;
 const HOLD_SWEEP_BATCH_SIZE = 200;
 
 /** Every domain event in the app; each service publishes only its own slice. */
-export type DomainEvents = BookingEventMap;
+export type DomainEvents = BookingEventMap & TicketEventMap;
 
 export interface Container extends AppDependencies {
   env: Env;
@@ -111,9 +119,10 @@ export function createContainer(env: Env): Container {
   );
 
   const seatLockRepository = new MongoSeatLockRepository();
+  const bookingRepository = new MongoBookingRepository();
   const pricingService = new PricingService(eventRepository, seatLockRepository, systemClock);
   const bookingService = new BookingService(
-    new MongoBookingRepository(),
+    bookingRepository,
     seatLockRepository,
     eventRepository,
     venueRepository,
@@ -133,11 +142,30 @@ export function createContainer(env: Env): Container {
     systemClock,
     { offerTtlMs: env.WAITLIST_OFFER_TTL_MINUTES * MINUTE_MS, maxQuantity: env.HOLD_MAX_SEATS },
   );
+  const ticketRepository = new MongoTicketRepository();
+  const ticketCodec = new TicketCodec(env.TICKET_SIGNING_SECRET);
+  const ticketService = new TicketService(
+    ticketRepository,
+    bookingRepository,
+    ticketCodec,
+    new QrCodeRenderer(),
+    systemClock,
+    domainEvents,
+  );
+  const checkInService = new CheckInService(
+    ticketRepository,
+    eventRepository,
+    ticketCodec,
+    systemClock,
+    { opensBeforeMs: env.CHECK_IN_OPENS_HOURS_BEFORE * HOUR_MS },
+    domainEvents,
+  );
   const realtime = new SocketGateway(accessTokens, logger, { corsOrigins: env.CORS_ORIGINS });
 
   // Observers of booking events (Observer pattern).
   new SeatStatusBroadcaster(realtime).subscribe(domainEvents);
   new WaitlistPromoter(waitlistService, logger).subscribe(domainEvents);
+  new TicketIssuer(ticketService).subscribe(domainEvents);
   const bestSeatsService = new BestSeatsService(
     eventRepository,
     venueRepository,
@@ -171,6 +199,8 @@ export function createContainer(env: Env): Container {
       bookings: new BookingController(bookingService, systemClock),
       seating: new SeatingController(bestSeatsService, pricingService),
       waitlist: new WaitlistController(waitlistService),
+      tickets: new TicketController(ticketService),
+      checkIn: new CheckInController(checkInService),
     },
     guards: {
       authenticate: authenticate(accessTokens),

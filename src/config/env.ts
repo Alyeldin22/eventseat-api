@@ -38,7 +38,19 @@ const envSchema = z.object({
   HOLD_SWEEP_INTERVAL_SECONDS: z.coerce.number().int().min(1).max(3_600).default(30),
   BOOKING_CANCELLATION_CUTOFF_HOURS: z.coerce.number().int().min(0).max(720).default(24),
   WAITLIST_OFFER_TTL_MINUTES: z.coerce.number().int().min(1).max(1_440).default(30),
+  TICKET_SIGNING_SECRET: z
+    .string({ error: 'TICKET_SIGNING_SECRET is required' })
+    .min(32, 'TICKET_SIGNING_SECRET must be at least 32 characters'),
+  CHECK_IN_OPENS_HOURS_BEFORE: z.coerce.number().int().min(0).max(168).default(6),
 });
+
+const validatedEnvSchema = envSchema.refine(
+  (env) => env.TICKET_SIGNING_SECRET !== env.JWT_ACCESS_SECRET,
+  {
+    path: ['TICKET_SIGNING_SECRET'],
+    message: 'TICKET_SIGNING_SECRET must differ from JWT_ACCESS_SECRET',
+  },
+);
 
 export type Env = Readonly<z.output<typeof envSchema>>;
 
@@ -54,7 +66,7 @@ export class EnvValidationError extends Error {
  * Fails fast with a readable list of every problem instead of crashing later.
  */
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
-  const result = envSchema.safeParse(source);
+  const result = validatedEnvSchema.safeParse(source);
   if (!result.success) {
     throw new EnvValidationError(
       result.error.issues.map(

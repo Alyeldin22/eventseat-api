@@ -2,7 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { EnvValidationError, loadEnv } from '../../../src/config/env.js';
 
 const SECRET = 'x'.repeat(32);
-const validEnv = { MONGODB_URI: 'mongodb://localhost:27017/eventseat', JWT_ACCESS_SECRET: SECRET };
+const TICKET_SECRET = 't'.repeat(32);
+const validEnv = {
+  MONGODB_URI: 'mongodb://localhost:27017/eventseat',
+  JWT_ACCESS_SECRET: SECRET,
+  TICKET_SIGNING_SECRET: TICKET_SECRET,
+};
 
 describe('loadEnv', () => {
   it('applies defaults for optional variables', () => {
@@ -69,6 +74,7 @@ describe('loadEnv', () => {
         PORT: 'abc',
         NODE_ENV: 'staging',
         JWT_ACCESS_SECRET: SECRET,
+        TICKET_SIGNING_SECRET: TICKET_SECRET,
       });
       expect.unreachable('loadEnv should throw');
     } catch (error) {
@@ -79,6 +85,19 @@ describe('loadEnv', () => {
       expect(issues.join('\n')).toMatch(/PORT/);
       expect(issues.join('\n')).toMatch(/NODE_ENV/);
     }
+  });
+
+  it('requires a ticket signing secret of its own', () => {
+    expect(() => loadEnv({ ...validEnv, TICKET_SIGNING_SECRET: undefined })).toThrow(
+      /TICKET_SIGNING_SECRET is required/,
+    );
+    expect(() => loadEnv({ ...validEnv, TICKET_SIGNING_SECRET: 'short' })).toThrow(
+      /at least 32 characters/,
+    );
+    expect(() => loadEnv({ ...validEnv, TICKET_SIGNING_SECRET: SECRET })).toThrow(
+      /must differ from JWT_ACCESS_SECRET/,
+    );
+    expect(loadEnv(validEnv).CHECK_IN_OPENS_HOURS_BEFORE).toBe(6);
   });
 
   it('requires MONGODB_URI', () => {

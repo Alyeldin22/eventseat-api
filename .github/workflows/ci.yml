@@ -35,6 +35,7 @@ jobs:
       MONGODB_URI: mongodb://localhost:27017/eventseat-test
       LOG_LEVEL: silent
       JWT_ACCESS_SECRET: ci-only-secret-that-is-at-least-32-characters-long
+      TICKET_SIGNING_SECRET: ci-only-ticket-secret-that-is-at-least-32-characters
 
     steps:
       - uses: actions/checkout@v4

@@ -14,6 +14,16 @@ import { WaitlistService } from '../../src/modules/waitlist/waitlist.service.js'
 import { WaitlistPromoter } from '../../src/modules/waitlist/WaitlistPromoter.js';
 import type { BookingEventMap } from '../../src/modules/bookings/booking.events.js';
 import { DomainEventBus } from '../../src/shared/events/DomainEventBus.js';
+import { CheckInService } from '../../src/modules/tickets/checkIn.service.js';
+import { TicketCodec } from '../../src/modules/tickets/security/TicketCodec.js';
+import {
+  CheckInController,
+  TicketController,
+} from '../../src/modules/tickets/ticket.controller.js';
+import type { TicketEventMap } from '../../src/modules/tickets/ticket.events.js';
+import { TicketService } from '../../src/modules/tickets/ticket.service.js';
+import { TicketIssuer } from '../../src/modules/tickets/TicketIssuer.js';
+import { fakeQr, InMemoryTicketRepository, TICKET_SECRET } from './ticketFakes.js';
 import { InMemoryWaitlistRepository } from './waitlistFakes.js';
 import { EventController } from '../../src/modules/events/event.controller.js';
 import { EventService } from '../../src/modules/events/event.service.js';
@@ -39,8 +49,20 @@ export interface TestApp {
   catalog: CatalogFixture;
   booking: BookingFixture;
   waitlist: WaitlistFixture;
-  events: DomainEventBus<BookingEventMap>;
+  events: DomainEventBus<AppEvents>;
+  tickets: TicketFixture;
 }
+
+export type AppEvents = BookingEventMap & TicketEventMap;
+
+export interface TicketFixture {
+  tickets: InMemoryTicketRepository;
+  codec: TicketCodec;
+  service: TicketService;
+  checkIn: CheckInService;
+}
+
+export const CHECK_IN_OPENS_BEFORE_MS = 6 * 60 * 60 * 1_000;
 
 export interface WaitlistFixture {
   entries: InMemoryWaitlistRepository;
@@ -76,7 +98,7 @@ export function buildTestApp(options: TestAppOptions = {}): TestApp {
     cache: new LruCache<string, EventDetails>({ capacity: 50 }),
   };
   const logger = createLogger({ level: 'silent', pretty: false });
-  const events = new DomainEventBus<BookingEventMap>();
+  const events = new DomainEventBus<AppEvents>();
   const bookings = new InMemoryBookingRepository();
   const locks = new InMemorySeatLockRepository();
   const pricing = new PricingService(catalog.events, locks, auth.clock);
@@ -103,6 +125,22 @@ export function buildTestApp(options: TestAppOptions = {}): TestApp {
     }),
   };
   new WaitlistPromoter(waitlist.service, logger).subscribe(events);
+  const ticketRepository = new InMemoryTicketRepository();
+  const codec = new TicketCodec(TICKET_SECRET);
+  const tickets: TicketFixture = {
+    tickets: ticketRepository,
+    codec,
+    service: new TicketService(ticketRepository, bookings, codec, fakeQr, auth.clock, events),
+    checkIn: new CheckInService(
+      ticketRepository,
+      catalog.events,
+      codec,
+      auth.clock,
+      { opensBeforeMs: CHECK_IN_OPENS_BEFORE_MS },
+      events,
+    ),
+  };
+  new TicketIssuer(tickets.service).subscribe(events);
   const bestSeats = new BestSeatsService(
     catalog.events,
     catalog.venues,
@@ -131,6 +169,8 @@ export function buildTestApp(options: TestAppOptions = {}): TestApp {
       bookings: new BookingController(booking.service, auth.clock),
       seating: new SeatingController(bestSeats, pricing),
       waitlist: new WaitlistController(waitlist.service),
+      tickets: new TicketController(tickets.service),
+      checkIn: new CheckInController(tickets.checkIn),
     },
     guards: {
       authenticate: authenticate(auth.accessTokens),
@@ -141,5 +181,5 @@ export function buildTestApp(options: TestAppOptions = {}): TestApp {
       }),
     },
   });
-  return { app, database, auth, catalog, booking, waitlist, events };
+  return { app, database, auth, catalog, booking, waitlist, events, tickets };
 }
