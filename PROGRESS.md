@@ -1,5 +1,19 @@
 # Progress log
 
+## 2026-12-12 - Day 6: real time, QR tickets, check-in and notifications
+
+**Built**
+
+- API: typed in-process domain event bus (`src/shared/events/DomainEventBus.ts`, Observer pattern). `BookingService`, `WaitlistService`, `TicketService` and `CheckInService` publish their own events; observers are wired in `src/container.ts`. The waitlist now listens to freed seats through it.
+- Socket.io gateway (`src/realtime/SocketGateway.ts`) on `/api/v1/realtime`: public per-event seat rooms (validated ids, capped per connection), private user rooms for connections with a valid access token, handshake rejected with the token error code. `SeatStatusBroadcaster` pushes seat deltas without buyer ids. Tested with a real Socket.io server and client.
+- Tickets: one per seat on checkout (`TicketIssuer` observer), idempotent under a unique (booking, seat) index, retried on short-code collisions, voided when a confirmed booking is cancelled. HMAC-signed QR payloads (`ES1.<id>.<sig>`, constant-time check) rendered as PNG, plus Crockford base32 short codes. `GET /tickets/mine`, `GET /tickets/:id`, `GET /bookings/:id/tickets` (heals a missed issue).
+- Check-in: `POST /events/:id/check-in` for the event's organizer or admins inside the door window (`CHECK_IN_OPENS_HOURS_BEFORE`), atomic `VALID → CHECKED_IN` so a ticket is admitted once even with racing scanners, a distinct error code per rejection, and door totals at `GET /events/:id/check-in`.
+- Notifications: stored as type + parameters (translated by the client), pushed to the user's room, 90-day TTL; booking confirmed / cancelled, hold expired, waitlist offer, ticket checked in. Feed with unread count, mark read / all read.
+- New required setting `TICKET_SIGNING_SECRET` (must differ from the JWT secret); `db:indexes` covers tickets and notifications. Unit, HTTP, Socket.io and real-MongoDB tests for all of it.
+- Web: shared `RealtimeService` (lazy connection, ref-counted seat feeds, token refresh on handshake rejection, re-join and snapshot reload after reconnect); the seat map applies live deltas and drops picks someone else takes; my tickets and a ticket page with the QR code; organizer check-in screen (typed, hardware-scanner and camera scanning, translated rejection reasons, door totals); live notification bell and page. All copy in English and Arabic.
+
+**Next (Day 7)**: polish and ship - booking-flow integration tests against real MongoDB, OpenAPI docs at `/api/docs`, Dockerfiles and docker-compose (api, web, mongo), deployment notes (Vercel for the web app, the API on a container host or serverless with MongoDB Atlas, the Socket.io Redis adapter for more than one instance), complete READMEs with architecture diagrams and screenshots.
+
 ## 2026-12-11 - Day 5: algorithms, dynamic pricing and the waitlist
 
 **Built**
