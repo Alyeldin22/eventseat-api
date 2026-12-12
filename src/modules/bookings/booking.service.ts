@@ -1,5 +1,6 @@
 import { clampEnd, hasEnded, windowFrom } from '../../algorithms/timeWindow.js';
 import { AppError, ErrorCode } from '../../shared/errors/index.js';
+import { type DomainEventPublisher, noOpPublisher } from '../../shared/events/DomainEventBus.js';
 import { mapPage, type Page } from '../../shared/http/pagination.js';
 import type { Clock } from '../../shared/time/clock.js';
 import type { AuthPrincipal } from '../auth/auth.types.js';
@@ -9,6 +10,7 @@ import { type Event, EventStatus } from '../events/event.types.js';
 import { assertEventVisible } from '../events/eventVisibility.js';
 import { type PricingService, quotedTier } from '../pricing/pricing.service.js';
 import type { VenueRepository } from '../venues/venue.repository.js';
+import { type BookingEventMap, SeatStatus } from './booking.events.js';
 import type { BookingRepository } from './booking.repository.js';
 import type { HoldSeatsInput, ListMyBookingsQuery } from './booking.schemas.js';
 import {
@@ -37,11 +39,6 @@ export interface BookingPolicy {
 const MAX_TRANSITION_ATTEMPTS = 3;
 const DEFAULT_SWEEP_BATCH = 100;
 
-/** Told whenever seats of an event become free again (a release, a cancellation or an expiry). */
-export interface SeatReleaseListener {
-  seatsReleased(eventId: string): Promise<void>;
-}
-
 export interface ExpirySweepResult {
   expired: number;
   skipped: number;
@@ -59,10 +56,11 @@ export interface ExpirySweepResult {
  *      The loser re-reads and re-evaluates the rules against the fresh state.
  *
  * What each status allows is decided by the State objects in `state/`.
+ *
+ * Every seat change and lifecycle step is published as a domain event
+ * (`booking.events.ts`); the service does not know who listens.
  */
 export class BookingService {
-  private readonly releaseListeners: SeatReleaseListener[] = [];
-
   constructor(
     private readonly bookings: BookingRepository,
     private readonly locks: SeatLockRepository,
@@ -71,12 +69,8 @@ export class BookingService {
     private readonly pricing: PricingService,
     private readonly clock: Clock,
     private readonly policy: BookingPolicy,
+    private readonly domainEvents: DomainEventPublisher<BookingEventMap> = noOpPublisher(),
   ) {}
-
-  /** Registers a listener for released seats (the waitlist uses this to make offers). */
-  onSeatsReleased(listener: SeatReleaseListener): void {
-    this.releaseListeners.push(listener);
-  }
 
   /** Holds seats for the caller. All requested seats are held, or none. */
   async hold(actor: AuthPrincipal, input: HoldSeatsInput): Promise<PublicBooking> {
@@ -145,6 +139,7 @@ export class BookingService {
         details: { seatIds: result.unavailable },
       });
     }
+    await this.publishSeats(booking, SeatStatus.HELD, now);
     return this.present(booking, now);
   }
 
@@ -226,7 +221,11 @@ export class BookingService {
     for (let attempt = 0; attempt < MAX_TRANSITION_ATTEMPTS; attempt += 1) {
       const transition = bookingStateFor(booking.status).apply(action, booking, this.context());
       const updated = await this.bookings.transition(booking.id, booking.version, transition.patch);
-      if (updated) return this.applySeatEffect(updated, transition);
+      if (updated) {
+        const result = await this.applySeatEffect(updated, transition);
+        await this.publishLifecycle(result, booking.status);
+        return result;
+      }
 
       const fresh = await this.bookings.findById(booking.id);
       if (!fresh) throw AppError.notFound('Booking', booking.id);
@@ -239,13 +238,16 @@ export class BookingService {
     switch (transition.seats) {
       case 'RELEASE':
         await this.locks.release(booking.id);
-        await this.notifyReleased(booking.event.id);
+        await this.publishSeats(booking, SeatStatus.FREE, this.clock.now());
         return booking;
       case 'NONE':
         return booking;
       case 'SELL': {
         const now = this.clock.now();
-        if (await this.locks.sell(booking.id, booking.seats.length, now)) return booking;
+        if (await this.locks.sell(booking.id, booking.seats.length, now)) {
+          await this.publishSeats(booking, SeatStatus.SOLD, now);
+          return booking;
+        }
         // The hold was lost between the check and the sale (it expired and
         // someone else took a seat). Compensate: the booking ends as EXPIRED.
         // This is the one write that bypasses the State objects, on purpose.
@@ -261,13 +263,34 @@ export class BookingService {
   }
 
   /**
-   * The release has already happened; a failing listener must not turn it
-   * into an error for the buyer, so listeners own their error handling and
-   * anything they throw is contained here.
+   * The change has already happened when these run; the bus contains
+   * failing observers, so a broken listener never turns a successful
+   * checkout or release into an error for the buyer.
    */
-  private async notifyReleased(eventId: string): Promise<void> {
-    for (const listener of this.releaseListeners) {
-      await listener.seatsReleased(eventId).catch(() => undefined);
+  private publishSeats(booking: Booking, status: SeatStatus, at: Date): Promise<void> {
+    return this.domainEvents.publish('seats.changed', {
+      eventId: booking.event.id,
+      bookingId: booking.id,
+      userId: booking.userId,
+      seatIds: booking.seats.map((seat) => seat.seatId),
+      status,
+      at,
+    });
+  }
+
+  private async publishLifecycle(booking: Booking, previousStatus: BookingStatus): Promise<void> {
+    switch (booking.status) {
+      case BookingStatus.CONFIRMED:
+        await this.domainEvents.publish('booking.confirmed', { booking });
+        return;
+      case BookingStatus.CANCELLED:
+        await this.domainEvents.publish('booking.cancelled', { booking, previousStatus });
+        return;
+      case BookingStatus.EXPIRED:
+        await this.domainEvents.publish('booking.expired', { booking });
+        return;
+      case BookingStatus.HELD:
+        return;
     }
   }
 

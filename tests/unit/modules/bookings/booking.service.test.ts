@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { AuthPrincipal } from '../../../../src/modules/auth/auth.types.js';
+import type {
+  BookingEventMap,
+  SeatsChanged,
+} from '../../../../src/modules/bookings/booking.events.js';
 import { BookingService } from '../../../../src/modules/bookings/booking.service.js';
+import { DomainEventBus } from '../../../../src/shared/events/DomainEventBus.js';
 import { PricingService } from '../../../../src/modules/pricing/pricing.service.js';
 import type { PublicEvent } from '../../../../src/modules/events/event.types.js';
 import {
@@ -315,40 +320,99 @@ describe('BookingService', () => {
     });
   });
 
-  describe('seat release listeners', () => {
-    it('are told about cancellations and expiries, and cannot break them', async () => {
-      const released: string[] = [];
-      service.onSeatsReleased({
-        seatsReleased: () => Promise.reject(new Error('listener down')),
-      });
-      service.onSeatsReleased({
-        seatsReleased: (eventId) => {
-          released.push(eventId);
-          return Promise.resolve();
-        },
-      });
+  describe('domain events', () => {
+    let bus: DomainEventBus<BookingEventMap>;
+    let seen: string[];
 
-      const first = await hold(attendee, ['ORC-A-1']);
-      await expect(service.cancel(attendee, first.id)).resolves.toMatchObject({
-        status: 'CANCELLED',
+    beforeEach(() => {
+      bus = new DomainEventBus<BookingEventMap>();
+      seen = [];
+      bus.subscribe('seats.changed', (e) => {
+        seen.push(`seats:${e.status}:${e.seatIds.join(',')}`);
       });
+      bus.subscribe('booking.confirmed', ({ booking }) => {
+        seen.push(`confirmed:${booking.status}`);
+      });
+      bus.subscribe('booking.cancelled', ({ booking, previousStatus }) => {
+        seen.push(`cancelled:${previousStatus}->${booking.status}`);
+      });
+      bus.subscribe('booking.expired', ({ booking }) => {
+        seen.push(`expired:${booking.status}`);
+      });
+      service = new BookingService(
+        bookings,
+        locks,
+        c.events,
+        c.venues,
+        new PricingService(c.events, locks, c.clock),
+        c.clock,
+        HOLD_POLICY,
+        bus,
+      );
+    });
+
+    it('publishes held, sold and freed seats with the lifecycle step behind them', async () => {
+      const held = await hold(attendee, ['ORC-A-1', 'ORC-A-2']);
+      await service.confirm(attendee, held.id);
+      await service.cancel(attendee, held.id);
+
+      expect(seen).toEqual([
+        'seats:HELD:ORC-A-1,ORC-A-2',
+        'seats:SOLD:ORC-A-1,ORC-A-2',
+        'confirmed:CONFIRMED',
+        'seats:FREE:ORC-A-1,ORC-A-2',
+        'cancelled:CONFIRMED->CANCELLED',
+      ]);
+    });
+
+    it('publishes releases and expiries of holds', async () => {
+      const first = await hold(attendee, ['ORC-A-1']);
+      await service.cancel(attendee, first.id);
       await hold(rival, ['ORC-A-2']);
       c.clock.advance(11 * MINUTE);
       await service.expireDueHolds();
-      expect(released).toEqual([event.id, event.id]);
+
+      expect(seen).toEqual([
+        'seats:HELD:ORC-A-1',
+        'seats:FREE:ORC-A-1',
+        'cancelled:HELD->CANCELLED',
+        'seats:HELD:ORC-A-2',
+        'seats:FREE:ORC-A-2',
+        'expired:EXPIRED',
+      ]);
     });
 
-    it('are not told when a hold is confirmed', async () => {
-      const released: string[] = [];
-      service.onSeatsReleased({
-        seatsReleased: (eventId) => {
-          released.push(eventId);
-          return Promise.resolve();
-        },
+    it('names the event, booking and buyer on seat changes', async () => {
+      const changes: SeatsChanged[] = [];
+      bus.subscribe('seats.changed', (e) => {
+        changes.push(e);
       });
       const held = await hold(attendee, ['ORC-A-1']);
-      await service.confirm(attendee, held.id);
-      expect(released).toEqual([]);
+      expect(changes).toEqual([
+        {
+          eventId: event.id,
+          bookingId: held.id,
+          userId: attendee.userId,
+          seatIds: ['ORC-A-1'],
+          status: 'HELD',
+          at: c.clock.now(),
+        },
+      ]);
+    });
+
+    it('publishes nothing when a hold fails', async () => {
+      await hold(attendee, ['ORC-A-1']);
+      seen.length = 0;
+      await expect(hold(rival, ['ORC-A-1'])).rejects.toMatchObject({ code: 'SEATS_UNAVAILABLE' });
+      expect(seen).toEqual([]);
+    });
+
+    it('cannot be broken by a failing observer', async () => {
+      bus.subscribe('seats.changed', () => Promise.reject(new Error('observer down')));
+      const held = await hold(attendee, ['ORC-A-1']);
+      await expect(service.cancel(attendee, held.id)).resolves.toMatchObject({
+        status: 'CANCELLED',
+      });
     });
   });
 

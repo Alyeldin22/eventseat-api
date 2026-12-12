@@ -11,6 +11,9 @@ import { BestSeatsService } from '../../src/modules/seating/bestSeats.service.js
 import { SeatingController } from '../../src/modules/seating/seating.controller.js';
 import { WaitlistController } from '../../src/modules/waitlist/waitlist.controller.js';
 import { WaitlistService } from '../../src/modules/waitlist/waitlist.service.js';
+import { WaitlistPromoter } from '../../src/modules/waitlist/WaitlistPromoter.js';
+import type { BookingEventMap } from '../../src/modules/bookings/booking.events.js';
+import { DomainEventBus } from '../../src/shared/events/DomainEventBus.js';
 import { InMemoryWaitlistRepository } from './waitlistFakes.js';
 import { EventController } from '../../src/modules/events/event.controller.js';
 import { EventService } from '../../src/modules/events/event.service.js';
@@ -36,6 +39,7 @@ export interface TestApp {
   catalog: CatalogFixture;
   booking: BookingFixture;
   waitlist: WaitlistFixture;
+  events: DomainEventBus<BookingEventMap>;
 }
 
 export interface WaitlistFixture {
@@ -71,6 +75,8 @@ export function buildTestApp(options: TestAppOptions = {}): TestApp {
     events: new InMemoryEventRepository(),
     cache: new LruCache<string, EventDetails>({ capacity: 50 }),
   };
+  const logger = createLogger({ level: 'silent', pretty: false });
+  const events = new DomainEventBus<BookingEventMap>();
   const bookings = new InMemoryBookingRepository();
   const locks = new InMemorySeatLockRepository();
   const pricing = new PricingService(catalog.events, locks, auth.clock);
@@ -85,6 +91,7 @@ export function buildTestApp(options: TestAppOptions = {}): TestApp {
       pricing,
       auth.clock,
       HOLD_POLICY,
+      events,
     ),
   };
   const waitlistEntries = new InMemoryWaitlistRepository();
@@ -95,11 +102,7 @@ export function buildTestApp(options: TestAppOptions = {}): TestApp {
       maxQuantity: HOLD_POLICY.maxSeatsPerHold,
     }),
   };
-  booking.service.onSeatsReleased({
-    seatsReleased: async (eventId) => {
-      await waitlist.service.promote(eventId);
-    },
-  });
+  new WaitlistPromoter(waitlist.service, logger).subscribe(events);
   const bestSeats = new BestSeatsService(
     catalog.events,
     catalog.venues,
@@ -109,7 +112,7 @@ export function buildTestApp(options: TestAppOptions = {}): TestApp {
     HOLD_POLICY.maxSeatsPerHold,
   );
   const app = createApp({
-    logger: createLogger({ level: 'silent', pretty: false }),
+    logger,
     corsOrigins: ['http://localhost:4200'],
     controllers: {
       health: new HealthController(healthService),
@@ -138,5 +141,5 @@ export function buildTestApp(options: TestAppOptions = {}): TestApp {
       }),
     },
   });
-  return { app, database, auth, catalog, booking, waitlist };
+  return { app, database, auth, catalog, booking, waitlist, events };
 }

@@ -4,6 +4,7 @@ import { MongoConnection } from './infrastructure/database/MongoConnection.js';
 import { LruCache } from './algorithms/lruCache.js';
 import { authenticate, optionalAuthenticate } from './middleware/authenticate.js';
 import { rateLimiter } from './middleware/rateLimit.js';
+import type { BookingEventMap } from './modules/bookings/booking.events.js';
 import { BookingController } from './modules/bookings/booking.controller.js';
 import { BookingService } from './modules/bookings/booking.service.js';
 import { HoldExpiryJob } from './modules/bookings/HoldExpiryJob.js';
@@ -24,6 +25,7 @@ import { SeatingController } from './modules/seating/seating.controller.js';
 import { MongoWaitlistRepository } from './modules/waitlist/persistence/MongoWaitlistRepository.js';
 import { WaitlistController } from './modules/waitlist/waitlist.controller.js';
 import { WaitlistService } from './modules/waitlist/waitlist.service.js';
+import { WaitlistPromoter } from './modules/waitlist/WaitlistPromoter.js';
 import { HealthController } from './modules/health/health.controller.js';
 import { HealthService } from './modules/health/health.service.js';
 import { MongoUserRepository } from './modules/users/persistence/MongoUserRepository.js';
@@ -33,6 +35,7 @@ import { SeatLayoutFactory } from './modules/venues/layouts/SeatLayoutFactory.js
 import { MongoVenueRepository } from './modules/venues/persistence/MongoVenueRepository.js';
 import { VenueController } from './modules/venues/venue.controller.js';
 import { VenueService } from './modules/venues/venue.service.js';
+import { DomainEventBus } from './shared/events/DomainEventBus.js';
 import { createLogger } from './shared/logger/logger.js';
 import { systemClock } from './shared/time/clock.js';
 
@@ -41,6 +44,9 @@ const HOUR_MS = 60 * 60 * 1_000;
 const MINUTE_MS = 60 * 1_000;
 const FIFTEEN_MINUTES_MS = 15 * MINUTE_MS;
 const HOLD_SWEEP_BATCH_SIZE = 200;
+
+/** Every domain event in the app; each service publishes only its own slice. */
+export type DomainEvents = BookingEventMap;
 
 export interface Container extends AppDependencies {
   env: Env;
@@ -67,6 +73,9 @@ export function createContainer(env: Env): Container {
   });
 
   const healthService = new HealthService(database, systemClock);
+  const domainEvents = new DomainEventBus<DomainEvents>((error, type) => {
+    logger.warn({ err: error, event: type }, 'domain event observer failed');
+  });
 
   const userRepository = new MongoUserRepository();
   const accessTokens = new AccessTokenService({
@@ -112,6 +121,7 @@ export function createContainer(env: Env): Container {
       maxSeatsPerHold: env.HOLD_MAX_SEATS,
       cancellationCutoffMs: env.BOOKING_CANCELLATION_CUTOFF_HOURS * HOUR_MS,
     },
+    domainEvents,
   );
   const waitlistService = new WaitlistService(
     new MongoWaitlistRepository(),
@@ -120,18 +130,7 @@ export function createContainer(env: Env): Container {
     systemClock,
     { offerTtlMs: env.WAITLIST_OFFER_TTL_MINUTES * MINUTE_MS, maxQuantity: env.HOLD_MAX_SEATS },
   );
-  bookingService.onSeatsReleased({
-    seatsReleased: async (eventId) => {
-      try {
-        const offered = await waitlistService.promote(eventId);
-        if (offered.length > 0) {
-          logger.info({ eventId, offers: offered.length }, 'waitlist offers made');
-        }
-      } catch (error) {
-        logger.warn({ err: error, eventId }, 'waitlist promotion failed');
-      }
-    },
-  });
+  new WaitlistPromoter(waitlistService, logger).subscribe(domainEvents);
   const bestSeatsService = new BestSeatsService(
     eventRepository,
     venueRepository,
