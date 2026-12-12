@@ -7,9 +7,7 @@ const PREFIX = 'ES1';
 const SIGNATURE_BYTES = 16;
 
 export type DecodedTicketCode =
-  | { kind: 'signed'; ticketId: string }
-  | { kind: 'short'; shortCode: string }
-  | { kind: 'invalid' };
+  { kind: 'signed'; ticketId: string } | { kind: 'short'; shortCode: string } | { kind: 'invalid' };
 
 /**
  * What a ticket's QR code says, and how the door checks it.
@@ -71,11 +69,7 @@ export function generateShortCode(random: (max: number) => number = randomInt): 
  * Crockford base32 maps to digits (O → 0, I/L → 1). Null if it cannot be one.
  */
 export function normalizeShortCode(input: string): string | null {
-  const code = input
-    .toUpperCase()
-    .replace(/[\s-]/g, '')
-    .replace(/O/g, '0')
-    .replace(/[IL]/g, '1');
+  const code = input.toUpperCase().replace(/[\s-]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1');
   if (code.length !== SHORT_CODE_LENGTH) return null;
   for (const char of code) if (!ALPHABET.includes(char)) return null;
   return code;
