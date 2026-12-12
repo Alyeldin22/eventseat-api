@@ -24,6 +24,11 @@ import type { TicketEventMap } from '../../src/modules/tickets/ticket.events.js'
 import { TicketService } from '../../src/modules/tickets/ticket.service.js';
 import { TicketIssuer } from '../../src/modules/tickets/TicketIssuer.js';
 import { fakeQr, InMemoryTicketRepository, TICKET_SECRET } from './ticketFakes.js';
+import { NotificationController } from '../../src/modules/notifications/notification.controller.js';
+import { NotificationService } from '../../src/modules/notifications/notification.service.js';
+import { NotificationDispatcher } from '../../src/modules/notifications/NotificationDispatcher.js';
+import type { WaitlistEventMap } from '../../src/modules/waitlist/waitlist.events.js';
+import { InMemoryNotificationRepository, RecordingBroadcaster } from './notificationFakes.js';
 import { InMemoryWaitlistRepository } from './waitlistFakes.js';
 import { EventController } from '../../src/modules/events/event.controller.js';
 import { EventService } from '../../src/modules/events/event.service.js';
@@ -51,9 +56,16 @@ export interface TestApp {
   waitlist: WaitlistFixture;
   events: DomainEventBus<AppEvents>;
   tickets: TicketFixture;
+  notifications: NotificationFixture;
 }
 
-export type AppEvents = BookingEventMap & TicketEventMap;
+export type AppEvents = BookingEventMap & TicketEventMap & WaitlistEventMap;
+
+export interface NotificationFixture {
+  notifications: InMemoryNotificationRepository;
+  realtime: RecordingBroadcaster;
+  service: NotificationService;
+}
 
 export interface TicketFixture {
   tickets: InMemoryTicketRepository;
@@ -119,10 +131,17 @@ export function buildTestApp(options: TestAppOptions = {}): TestApp {
   const waitlistEntries = new InMemoryWaitlistRepository();
   const waitlist: WaitlistFixture = {
     entries: waitlistEntries,
-    service: new WaitlistService(waitlistEntries, catalog.events, locks, auth.clock, {
-      offerTtlMs: WAITLIST_OFFER_TTL_MS,
-      maxQuantity: HOLD_POLICY.maxSeatsPerHold,
-    }),
+    service: new WaitlistService(
+      waitlistEntries,
+      catalog.events,
+      locks,
+      auth.clock,
+      {
+        offerTtlMs: WAITLIST_OFFER_TTL_MS,
+        maxQuantity: HOLD_POLICY.maxSeatsPerHold,
+      },
+      events,
+    ),
   };
   new WaitlistPromoter(waitlist.service, logger).subscribe(events);
   const ticketRepository = new InMemoryTicketRepository();
@@ -141,6 +160,14 @@ export function buildTestApp(options: TestAppOptions = {}): TestApp {
     ),
   };
   new TicketIssuer(tickets.service).subscribe(events);
+  const notificationRepository = new InMemoryNotificationRepository();
+  const realtime = new RecordingBroadcaster();
+  const notifications: NotificationFixture = {
+    notifications: notificationRepository,
+    realtime,
+    service: new NotificationService(notificationRepository, realtime, auth.clock),
+  };
+  new NotificationDispatcher(notifications.service).subscribe(events);
   const bestSeats = new BestSeatsService(
     catalog.events,
     catalog.venues,
@@ -171,6 +198,7 @@ export function buildTestApp(options: TestAppOptions = {}): TestApp {
       waitlist: new WaitlistController(waitlist.service),
       tickets: new TicketController(tickets.service),
       checkIn: new CheckInController(tickets.checkIn),
+      notifications: new NotificationController(notifications.service),
     },
     guards: {
       authenticate: authenticate(auth.accessTokens),
@@ -181,5 +209,5 @@ export function buildTestApp(options: TestAppOptions = {}): TestApp {
       }),
     },
   });
-  return { app, database, auth, catalog, booking, waitlist, events, tickets };
+  return { app, database, auth, catalog, booking, waitlist, events, tickets, notifications };
 }

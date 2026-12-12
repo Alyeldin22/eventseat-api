@@ -1,19 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { BookingEventMap } from '../../../src/modules/bookings/booking.events.js';
-import type { RealtimeBroadcaster } from '../../../src/realtime/RealtimeBroadcaster.js';
 import { NullBroadcaster } from '../../../src/realtime/RealtimeBroadcaster.js';
 import { SeatStatusBroadcaster } from '../../../src/realtime/SeatStatusBroadcaster.js';
 import { DomainEventBus } from '../../../src/shared/events/DomainEventBus.js';
-
-class RecordingBroadcaster implements RealtimeBroadcaster {
-  readonly sent: { to: string; message: string; payload: unknown }[] = [];
-  toEvent: RealtimeBroadcaster['toEvent'] = (eventId, message, payload) => {
-    this.sent.push({ to: `event:${eventId}`, message, payload });
-  };
-  toUser: RealtimeBroadcaster['toUser'] = (userId, message, payload) => {
-    this.sent.push({ to: `user:${userId}`, message, payload });
-  };
-}
+import { RecordingBroadcaster } from '../../helpers/notificationFakes.js';
 
 describe('SeatStatusBroadcaster', () => {
   it('turns seat changes into event-room deltas without the buyer id', async () => {

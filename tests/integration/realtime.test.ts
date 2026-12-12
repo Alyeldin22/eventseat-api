@@ -144,9 +144,16 @@ describe('real-time seat feed (Socket.io)', () => {
     });
 
     const both = Promise.all([once(tab1, 'notification:new'), once(tab2, 'notification:new')]);
-    gateway.toUser(USER_ID, 'notification:new', { id: 'n1' });
+    const notification = {
+      id: 'n1',
+      type: 'BOOKING_CONFIRMED' as const,
+      data: { seats: 2 },
+      readAt: null,
+      createdAt: '2026-12-12T18:00:00.000Z',
+    };
+    gateway.toUser(USER_ID, 'notification:new', notification);
 
-    await expect(both).resolves.toEqual([{ id: 'n1' }, { id: 'n1' }]);
+    await expect(both).resolves.toEqual([notification, notification]);
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(leaked).toBe(false);
   });

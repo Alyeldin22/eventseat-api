@@ -5,6 +5,7 @@ import type { PublicEvent } from '../../src/modules/events/event.types.js';
 import { PricingService } from '../../src/modules/pricing/pricing.service.js';
 import { TicketCodec } from '../../src/modules/tickets/security/TicketCodec.js';
 import type { TicketEventMap } from '../../src/modules/tickets/ticket.events.js';
+import type { WaitlistEventMap } from '../../src/modules/waitlist/waitlist.events.js';
 import { TicketService } from '../../src/modules/tickets/ticket.service.js';
 import { TicketIssuer } from '../../src/modules/tickets/TicketIssuer.js';
 import { DomainEventBus } from '../../src/shared/events/DomainEventBus.js';
@@ -19,7 +20,7 @@ import {
 } from './catalog.js';
 import { fakeQr, InMemoryTicketRepository, TICKET_SECRET } from './ticketFakes.js';
 
-export type TicketingEvents = BookingEventMap & TicketEventMap;
+export type TicketingEvents = BookingEventMap & TicketEventMap & WaitlistEventMap;
 
 export interface Ticketing {
   catalog: CatalogServices;

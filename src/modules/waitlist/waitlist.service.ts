@@ -1,4 +1,5 @@
 import { AppError, ErrorCode } from '../../shared/errors/index.js';
+import { type DomainEventPublisher, noOpPublisher } from '../../shared/events/DomainEventBus.js';
 import type { Clock } from '../../shared/time/clock.js';
 import type { AuthPrincipal } from '../auth/auth.types.js';
 import { canManage } from '../auth/ownership.js';
@@ -6,6 +7,7 @@ import type { EventRepository } from '../events/event.repository.js';
 import { type Event, EventStatus } from '../events/event.types.js';
 import { assertEventVisible } from '../events/eventVisibility.js';
 import type { OccupancyReader } from '../pricing/pricing.service.js';
+import type { WaitlistEventMap } from './waitlist.events.js';
 import type { WaitlistRepository } from './waitlist.repository.js';
 import type { JoinWaitlistInput } from './waitlist.schemas.js';
 import {
@@ -40,6 +42,7 @@ export class WaitlistService {
     private readonly occupancy: OccupancyReader,
     private readonly clock: Clock,
     private readonly policy: WaitlistPolicy,
+    private readonly domainEvents: DomainEventPublisher<WaitlistEventMap> = noOpPublisher(),
   ) {}
 
   async join(
@@ -153,7 +156,13 @@ export class WaitlistService {
         offerExpiresAt,
       });
       // Null: the buyer left in the meantime; their seats simply stay free.
-      if (updated) results.push(updated);
+      if (updated) {
+        results.push(updated);
+        await this.domainEvents.publish('waitlist.offered', {
+          entry: updated,
+          eventTitle: event.title,
+        });
+      }
     }
     return results;
   }

@@ -1,4 +1,5 @@
 import type { SeatStatus } from '../modules/bookings/booking.events.js';
+import type { PublicNotification } from '../modules/notifications/notification.types.js';
 
 /**
  * The Socket.io contract shared with the web client. Payloads are plain JSON
@@ -16,7 +17,7 @@ export type WatchAck = { ok: true; eventId: string } | { ok: false; code: string
 
 export interface ServerToClientEvents {
   'seats:changed': (message: SeatsChangedMessage) => void;
-  'notification:new': (notification: unknown) => void;
+  'notification:new': (notification: PublicNotification) => void;
 }
 
 export interface ClientToServerEvents {

@@ -26,6 +26,11 @@ import { MongoWaitlistRepository } from './modules/waitlist/persistence/MongoWai
 import { WaitlistController } from './modules/waitlist/waitlist.controller.js';
 import { WaitlistService } from './modules/waitlist/waitlist.service.js';
 import { WaitlistPromoter } from './modules/waitlist/WaitlistPromoter.js';
+import { MongoNotificationRepository } from './modules/notifications/persistence/MongoNotificationRepository.js';
+import { NotificationController } from './modules/notifications/notification.controller.js';
+import { NotificationService } from './modules/notifications/notification.service.js';
+import { NotificationDispatcher } from './modules/notifications/NotificationDispatcher.js';
+import type { WaitlistEventMap } from './modules/waitlist/waitlist.events.js';
 import { CheckInService } from './modules/tickets/checkIn.service.js';
 import { MongoTicketRepository } from './modules/tickets/persistence/MongoTicketRepository.js';
 import { TicketCodec } from './modules/tickets/security/TicketCodec.js';
@@ -56,7 +61,7 @@ const FIFTEEN_MINUTES_MS = 15 * MINUTE_MS;
 const HOLD_SWEEP_BATCH_SIZE = 200;
 
 /** Every domain event in the app; each service publishes only its own slice. */
-export type DomainEvents = BookingEventMap & TicketEventMap;
+export type DomainEvents = BookingEventMap & TicketEventMap & WaitlistEventMap;
 
 export interface Container extends AppDependencies {
   env: Env;
@@ -141,6 +146,7 @@ export function createContainer(env: Env): Container {
     seatLockRepository,
     systemClock,
     { offerTtlMs: env.WAITLIST_OFFER_TTL_MINUTES * MINUTE_MS, maxQuantity: env.HOLD_MAX_SEATS },
+    domainEvents,
   );
   const ticketRepository = new MongoTicketRepository();
   const ticketCodec = new TicketCodec(env.TICKET_SIGNING_SECRET);
@@ -162,10 +168,17 @@ export function createContainer(env: Env): Container {
   );
   const realtime = new SocketGateway(accessTokens, logger, { corsOrigins: env.CORS_ORIGINS });
 
-  // Observers of booking events (Observer pattern).
+  const notificationService = new NotificationService(
+    new MongoNotificationRepository(),
+    realtime,
+    systemClock,
+  );
+
+  // Observers of domain events (Observer pattern).
   new SeatStatusBroadcaster(realtime).subscribe(domainEvents);
   new WaitlistPromoter(waitlistService, logger).subscribe(domainEvents);
   new TicketIssuer(ticketService).subscribe(domainEvents);
+  new NotificationDispatcher(notificationService).subscribe(domainEvents);
   const bestSeatsService = new BestSeatsService(
     eventRepository,
     venueRepository,
@@ -201,6 +214,7 @@ export function createContainer(env: Env): Container {
       waitlist: new WaitlistController(waitlistService),
       tickets: new TicketController(ticketService),
       checkIn: new CheckInController(checkInService),
+      notifications: new NotificationController(notificationService),
     },
     guards: {
       authenticate: authenticate(accessTokens),
