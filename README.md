@@ -2,20 +2,20 @@
 
 [![CI](https://github.com/Alyeldin22/eventseat-api/actions/workflows/ci.yml/badge.svg)](https://github.com/Alyeldin22/eventseat-api/actions/workflows/ci.yml)
 
-REST API for **EventSeat**, an event-ticketing platform with seat maps, race-free seat holds, waitlists and dynamic pricing. The Angular client lives in [eventseat-web](https://github.com/Alyeldin22/eventseat-web).
+REST API for **EventSeat**, an event-ticketing platform with seat maps, race-free seat holds, waitlists, dynamic pricing, live seat updates and QR tickets. The Angular client lives in [eventseat-web](https://github.com/Alyeldin22/eventseat-web).
 
 > Work in progress - built in 7 daily steps. See [ROADMAP.md](ROADMAP.md) and [PROGRESS.md](PROGRESS.md).
 
 ## Tech stack
 
-Node.js 22 · Express 5 · TypeScript (strict) · MongoDB + Mongoose · Zod · pino · Vitest + Supertest · GitHub Actions
+Node.js 22 · Express 5 · TypeScript (strict) · MongoDB + Mongoose · Socket.io · Zod · pino · Vitest + Supertest · GitHub Actions
 
 ## Getting started
 
 ```bash
 nvm use                 # Node 22
 npm install
-cp .env.example .env    # set JWT_ACCESS_SECRET (32+ chars) and MONGODB_URI
+cp .env.example .env    # set JWT_ACCESS_SECRET, TICKET_SIGNING_SECRET (32+ chars each) and MONGODB_URI
 docker run -d -p 27017:27017 --name eventseat-mongo mongo:7   # or use a local MongoDB
 npm run dev
 ```
@@ -53,34 +53,43 @@ DEMO_ORGANIZER_PASSWORD='Organizer123' npm run seed:demo
 - Error: `{ "success": false, "error": { "code": "VALIDATION_ERROR", "message": "...", "details"?: ..., "requestId"?: "..." } }`
 - Every response carries an `x-request-id` header.
 
-| Endpoint                                     | Description                                                                                           |
-| -------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `GET /api/v1/health/live`                    | Liveness                                                                                              |
-| `GET /api/v1/health/ready`                   | Readiness (MongoDB ping); `503` when not ready                                                        |
-| `POST /api/v1/auth/register`                 | Create an `ATTENDEE` or `ORGANIZER` account and sign in (rate limited)                                |
-| `POST /api/v1/auth/login`                    | Sign in (rate limited)                                                                                |
-| `POST /api/v1/auth/refresh`                  | Rotate the refresh cookie, get a new access token                                                     |
-| `POST /api/v1/auth/logout`                   | Revoke the session and clear the cookie                                                               |
-| `GET /api/v1/auth/me`                        | Current user (Bearer token)                                                                           |
-| `PATCH /api/v1/users/:id/role`               | Change a user's role (`ADMIN` only)                                                                   |
-| `GET /api/v1/venues`                         | Venue summaries (`q`, `city`, `mine=true`, `page`, `limit`)                                           |
-| `GET /api/v1/venues/:id`                     | Venue with its full seat map                                                                          |
-| `POST /api/v1/venues`                        | Create a venue; the seat map is generated from `layout` (organizer)                                   |
-| `POST /api/v1/venues/preview`                | Generate a layout without saving it (organizer)                                                       |
-| `DELETE /api/v1/venues/:id`                  | Delete an unused venue (owner or admin)                                                               |
-| `GET /api/v1/events`                         | Published upcoming events: `q`, `category`, `city`, `from`, `to`, `maxPrice`, `sort`, `page`, `limit` |
-| `GET /api/v1/events/mine`                    | The organizer's own events in every status (`status`, `q`, paging)                                    |
-| `GET /api/v1/events/:id`                     | Event + seat map (LRU cached); drafts only for their organizer/admins                                 |
-| `POST /api/v1/events`                        | Create an event as a draft or published (organizer)                                                   |
-| `PATCH /api/v1/events/:id`                   | Edit an event (owner or admin)                                                                        |
-| `POST /api/v1/events/:id/publish` / `cancel` | Status changes: `DRAFT → PUBLISHED → CANCELLED`                                                       |
-| `DELETE /api/v1/events/:id`                  | Delete a draft                                                                                        |
-| `GET /api/v1/events/:id/seats`               | Live seat status: `held`, `sold`, and `mine` for the caller (never cached)                            |
-| `POST /api/v1/bookings`                      | Hold seats `{ eventId, seatIds }`: all or nothing, for `HOLD_TTL_SECONDS`                             |
-| `GET /api/v1/bookings/mine`                  | The caller's bookings, newest first (`status`, paging)                                                |
-| `GET /api/v1/bookings/:id`                   | One booking (owner or admin) with the `actions` allowed next                                          |
-| `POST /api/v1/bookings/:id/confirm`          | Checkout: sell the held seats (buyer only, before the hold ends)                                      |
-| `POST /api/v1/bookings/:id/cancel`           | Release a hold, or cancel a confirmed booking before the cut-off                                      |
+| Endpoint                                     | Description                                                                                                |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/health/live`                    | Liveness                                                                                                   |
+| `GET /api/v1/health/ready`                   | Readiness (MongoDB ping); `503` when not ready                                                             |
+| `POST /api/v1/auth/register`                 | Create an `ATTENDEE` or `ORGANIZER` account and sign in (rate limited)                                     |
+| `POST /api/v1/auth/login`                    | Sign in (rate limited)                                                                                     |
+| `POST /api/v1/auth/refresh`                  | Rotate the refresh cookie, get a new access token                                                          |
+| `POST /api/v1/auth/logout`                   | Revoke the session and clear the cookie                                                                    |
+| `GET /api/v1/auth/me`                        | Current user (Bearer token)                                                                                |
+| `PATCH /api/v1/users/:id/role`               | Change a user's role (`ADMIN` only)                                                                        |
+| `GET /api/v1/venues`                         | Venue summaries (`q`, `city`, `mine=true`, `page`, `limit`)                                                |
+| `GET /api/v1/venues/:id`                     | Venue with its full seat map                                                                               |
+| `POST /api/v1/venues`                        | Create a venue; the seat map is generated from `layout` (organizer)                                        |
+| `POST /api/v1/venues/preview`                | Generate a layout without saving it (organizer)                                                            |
+| `DELETE /api/v1/venues/:id`                  | Delete an unused venue (owner or admin)                                                                    |
+| `GET /api/v1/events`                         | Published upcoming events: `q`, `category`, `city`, `from`, `to`, `maxPrice`, `sort`, `page`, `limit`      |
+| `GET /api/v1/events/mine`                    | The organizer's own events in every status (`status`, `q`, paging)                                         |
+| `GET /api/v1/events/:id`                     | Event + seat map (LRU cached); drafts only for their organizer/admins                                      |
+| `POST /api/v1/events`                        | Create an event as a draft or published (organizer)                                                        |
+| `PATCH /api/v1/events/:id`                   | Edit an event (owner or admin)                                                                             |
+| `POST /api/v1/events/:id/publish` / `cancel` | Status changes: `DRAFT → PUBLISHED → CANCELLED`                                                            |
+| `DELETE /api/v1/events/:id`                  | Delete a draft                                                                                             |
+| `GET /api/v1/events/:id/seats`               | Live seat status: `held`, `sold`, and `mine` for the caller (never cached)                                 |
+| `POST /api/v1/bookings`                      | Hold seats `{ eventId, seatIds }`: all or nothing, for `HOLD_TTL_SECONDS`                                  |
+| `GET /api/v1/bookings/mine`                  | The caller's bookings, newest first (`status`, paging)                                                     |
+| `GET /api/v1/bookings/:id`                   | One booking (owner or admin) with the `actions` allowed next                                               |
+| `POST /api/v1/bookings/:id/confirm`          | Checkout: sell the held seats (buyer only, before the hold ends)                                           |
+| `POST /api/v1/bookings/:id/cancel`           | Release a hold, or cancel a confirmed booking before the cut-off                                           |
+| `GET /api/v1/bookings/:id/tickets`           | The tickets of a confirmed booking (owner or admin)                                                        |
+| `GET /api/v1/tickets/mine`                   | The caller's tickets, soonest event first (`status`, `eventId`, paging)                                    |
+| `GET /api/v1/tickets/:id`                    | One ticket with its signed QR payload and PNG QR code (holder or admin)                                    |
+| `POST /api/v1/events/:id/check-in`           | Admit a ticket by QR payload or short code `{ code }` (event organizer or admin)                           |
+| `GET /api/v1/events/:id/check-in`            | Door totals: issued, checked in, remaining, voided, and the check-in window                                |
+| `GET /api/v1/notifications`                  | The caller's notifications, newest first (`unread=true`, paging); `meta.unread` for the badge              |
+| `POST /api/v1/notifications/:id/read`        | Mark one notification read                                                                                 |
+| `POST /api/v1/notifications/read-all`        | Mark all notifications read                                                                                |
+| Socket.io `/api/v1/realtime`                 | `event:watch` / `event:unwatch` an event's seats → `seats:changed`; with `auth.token` → `notification:new` |
 
 List endpoints return `meta.pagination: { page, limit, total, totalPages }`. Booking and seat responses carry `meta.serverTime` for countdowns. Prices are integers in minor units (piastres/cents).
 
@@ -114,6 +123,14 @@ List endpoints return `meta.pagination: { page, limit, total, totalPages }`. Boo
 - **Best seats for a group**: `GET /events/:id/best-seats?quantity=4&category=VIP,PREMIUM&maxPrice=50000` runs a sliding window over every row and scores each block of adjacent free seats by centrality, row, price and stranded single seats; the top suggestions (one per row) come from a size-k heap.
 - **Waitlist (binary min-heap)**: `POST /events/:id/waitlist` with `{ quantity, accessible }`, `GET|DELETE /events/:id/waitlist/me`; organizers see the queue at `GET /events/:id/waitlist` and can `POST .../promote`. When seats are released, they are offered to the front of the queue (accessible needs first, then first come, first served) for `WAITLIST_OFFER_TTL_MINUTES` (30).
 
+## Real time, tickets and notifications
+
+- **Live seat map (Observer pattern)**: every hold, sale and release is published on a typed domain event bus; `SeatStatusBroadcaster` forwards it over Socket.io to the clients watching that event (`event:watch`), without buyer ids.
+- **Tickets with QR codes**: checkout issues one ticket per seat. The QR code encodes `ES1.<ticketId>.<HMAC signature>`, so forged codes are rejected before any lookup; a 10-character short code (`XXXXX-XXXXX`) is the typed fallback. Cancelling a confirmed booking voids its tickets.
+- **Check-in**: organizers scan at the door from `CHECK_IN_OPENS_HOURS_BEFORE` (6) hours before the start; a ticket is admitted once even with several scanners, and each rejection has its own error code (already checked in, wrong event, cancelled, forged, closed).
+- **Notifications**: booking confirmed or cancelled, hold expired, waitlist offer and ticket scanned, stored with plain parameters for translation and pushed live to the user's open tabs.
+- Settings: `TICKET_SIGNING_SECRET` (required, 32+ characters, different from `JWT_ACCESS_SECRET`), `CHECK_IN_OPENS_HOURS_BEFORE` (6).
+
 ## Architecture
 
 Routes → controllers → services → repositories → Mongoose models, wired by constructor injection in [`src/container.ts`](src/container.ts). Details, design patterns and algorithms: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -125,8 +142,9 @@ src/
   middleware/       request context, auth, role guard, rate limit, 404, error handler
   modules/<feature> routes · controller · service · repository · types · persistence/
   algorithms/       pure data structures and algorithms (LRU cache, time windows, min-heap, best seats)
+  realtime/         Socket.io gateway and the seat-status observer
   scripts/          one-off CLI scripts (seed:admin, seed:demo, db:indexes)
-  shared/           errors, http envelope + validation, logger, time, utils
+  shared/           errors, domain event bus, http envelope + validation, logger, time, utils
   app.ts            Express app factory
   container.ts      composition root
   server.ts         bootstrap + graceful shutdown
