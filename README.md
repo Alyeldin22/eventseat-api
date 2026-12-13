@@ -1,14 +1,26 @@
 # EventSeat API
 
 [![CI](https://github.com/Alyeldin22/eventseat-api/actions/workflows/ci.yml/badge.svg)](https://github.com/Alyeldin22/eventseat-api/actions/workflows/ci.yml)
+[![Stack](https://github.com/Alyeldin22/eventseat-api/actions/workflows/stack.yml/badge.svg)](https://github.com/Alyeldin22/eventseat-api/actions/workflows/stack.yml)
 
 REST API for **EventSeat**, an event-ticketing platform with seat maps, race-free seat holds, waitlists, dynamic pricing, live seat updates and QR tickets. The Angular client lives in [eventseat-web](https://github.com/Alyeldin22/eventseat-web).
 
-> Work in progress - built in 7 daily steps. See [ROADMAP.md](ROADMAP.md) and [PROGRESS.md](PROGRESS.md).
+Built in 7 daily steps ([ROADMAP.md](ROADMAP.md), [PROGRESS.md](PROGRESS.md)). Interactive API reference at **`/api/docs`** (OpenAPI 3.1).
+
+![API reference](docs/screenshots/api-reference.png)
+
+## Highlights
+
+- **A seat can never be sold twice**: one lock per `(event, seat)` under a unique index, taken with conditional upserts; proven by 25 concurrent buyers against a real MongoDB.
+- **Layered, testable design**: routes → controllers → services → repository interfaces → Mongoose, wired by constructor injection in one composition root.
+- **Design patterns where they fit**: Repository, Factory, State, Strategy, Observer, Singleton ([table below](#design-patterns-and-algorithms)).
+- **Hand-written data structures and algorithms**: O(1) LRU cache, binary min-heap, sliding-window best-seat search, half-open time windows; each pure and unit-tested against brute force or a reference.
+- **Real time**: Socket.io seat-map deltas and notification pushes.
+- **Production-ready**: Zod-validated config, typed error codes, request ids and structured logs, OpenAPI docs, Docker image, docker compose, CI that runs the whole stack.
 
 ## Tech stack
 
-Node.js 22 · Express 5 · TypeScript (strict) · MongoDB + Mongoose · Socket.io · Zod · pino · Vitest + Supertest · GitHub Actions
+Node.js 22 · Express 5 · TypeScript (strict) · MongoDB + Mongoose · Socket.io · Zod · pino · OpenAPI 3.1 (Swagger UI) · Vitest + Supertest · Docker · GitHub Actions
 
 ## Getting started
 
@@ -34,6 +46,16 @@ Load demo venues and events (idempotent; signs in as `organizer@eventseat.dev` u
 DEMO_ORGANIZER_PASSWORD='Organizer123' npm run seed:demo
 ```
 
+### Or run the whole stack with Docker
+
+```bash
+git clone https://github.com/Alyeldin22/eventseat-web.git ../eventseat-web   # the web app, next to this repo
+cp .env.docker.example .env                                                  # set the two secrets
+docker compose up --build --detach --wait
+```
+
+Web app on http://localhost:8080, API on http://localhost:4000 (reference at `/api/docs`). Compose starts MongoDB, runs a one-shot index job, then the API and the web app (nginx proxying `/api` and WebSockets). Deployment to Vercel + a container host + MongoDB Atlas: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
 ## Scripts
 
 | Script                               | What it does                                                                      |
@@ -52,6 +74,7 @@ DEMO_ORGANIZER_PASSWORD='Organizer123' npm run seed:demo
 - Success: `{ "success": true, "data": ..., "meta"?: ... }`
 - Error: `{ "success": false, "error": { "code": "VALIDATION_ERROR", "message": "...", "details"?: ..., "requestId"?: "..." } }`
 - Every response carries an `x-request-id` header.
+- Full reference: Swagger UI at `/api/docs`, raw document at `/api/docs/openapi.json`. Request bodies and query parameters are generated from the same Zod schemas the controllers validate with ([`src/docs/openapi.ts`](src/docs/openapi.ts)), and each operation lists the exact error codes it can return.
 
 | Endpoint                                     | Description                                                                                                |
 | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
@@ -133,7 +156,96 @@ List endpoints return `meta.pagination: { page, limit, total, totalPages }`. Boo
 
 ## Architecture
 
-Routes → controllers → services → repositories → Mongoose models, wired by constructor injection in [`src/container.ts`](src/container.ts). Details, design patterns and algorithms: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+```mermaid
+flowchart LR
+  subgraph Browser
+    W[Angular app<br/>signals · Transloco EN/AR]
+  end
+  W -->|"REST /api/v1 (JSON envelope)"| MW
+  W <-->|"Socket.io /api/v1/realtime"| GW[SocketGateway]
+  subgraph API["EventSeat API (Node 22, Express 5)"]
+    MW[Middleware<br/>request id · helmet · cors · auth · rate limit] --> R[Routes] --> C[Controllers<br/>Zod validation]
+    C --> S[Services<br/>business rules]
+    S --> RI[Repository interfaces]
+    RI --> MR[Mongo repositories]
+    S -- publish --> BUS[DomainEventBus<br/>Observer]
+    BUS --> GW
+    BUS --> OBS[TicketIssuer · NotificationDispatcher · WaitlistPromoter]
+    JOB[HoldExpiryJob] --> S
+    C -. AppError .-> EH[Error handler]
+  end
+  MR --> DB[(MongoDB)]
+```
+
+Routes → controllers → services → repositories → Mongoose models, wired by constructor injection in [`src/container.ts`](src/container.ts). Details per feature: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant U as Buyer
+  participant A as API
+  participant L as seat locks (unique index)
+  participant B as bookings
+  participant O as observers
+  U->>A: POST /bookings {eventId, seatIds}
+  A->>L: conditional upsert per seat (free or expired only)
+  alt every seat locked
+    A->>B: insert HELD booking (expiresAt = now + TTL)
+    A-->>O: seats.changed HELD → Socket.io watchers
+    A-->>U: 201 booking + actions [confirm, cancel]
+  else any seat taken
+    A->>L: release the seats it did lock
+    A-->>U: 409 SEATS_UNAVAILABLE {seatIds}
+  end
+  U->>A: POST /bookings/:id/confirm
+  A->>B: version-checked HELD → CONFIRMED (State pattern)
+  A-->>O: seats.changed SOLD, booking.confirmed → tickets + notification
+  A-->>U: 200 CONFIRMED
+```
+
+## Design patterns and algorithms
+
+| Pattern                        | Code                                                                                                                                                                                                                                                                                                                                              | What it does here                                                                                                  |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Repository                     | [`src/modules/*/*.repository.ts`](src/modules/bookings/booking.repository.ts) → [`persistence/Mongo*Repository.ts`](src/modules/bookings/persistence/MongoBookingRepository.ts)                                                                                                                                                                   | Services depend on interfaces; tests use in-memory fakes ([`tests/helpers/`](tests/helpers/))                      |
+| Factory                        | [`SeatLayoutFactory.ts`](src/modules/venues/layouts/SeatLayoutFactory.ts) + [theater](src/modules/venues/layouts/TheaterLayoutBuilder.ts), [stadium](src/modules/venues/layouts/StadiumLayoutBuilder.ts), [flat](src/modules/venues/layouts/FlatLayoutBuilder.ts) builders                                                                        | Generates sections, rows, seats, categories and coordinates from a small layout config                             |
+| State                          | [`src/modules/bookings/state/`](src/modules/bookings/state/)                                                                                                                                                                                                                                                                                      | `Held → Confirmed → Cancelled`, `Held → Cancelled / Expired`; each state decides legal actions and the seat effect |
+| Strategy                       | [`src/modules/pricing/strategies/`](src/modules/pricing/strategies/)                                                                                                                                                                                                                                                                              | Fixed, demand-based, early-bird and last-minute pricing, chosen per event                                          |
+| Observer                       | [`DomainEventBus.ts`](src/shared/events/DomainEventBus.ts) → [`SeatStatusBroadcaster.ts`](src/realtime/SeatStatusBroadcaster.ts), [`TicketIssuer.ts`](src/modules/tickets/TicketIssuer.ts), [`NotificationDispatcher.ts`](src/modules/notifications/NotificationDispatcher.ts), [`WaitlistPromoter.ts`](src/modules/waitlist/WaitlistPromoter.ts) | Services publish typed domain events; real-time pushes, tickets, notifications and waitlist offers react           |
+| Singleton (DB connection only) | [`MongoConnection.ts`](src/infrastructure/database/MongoConnection.ts)                                                                                                                                                                                                                                                                            | One connection pool per process                                                                                    |
+| Dependency injection           | [`src/container.ts`](src/container.ts)                                                                                                                                                                                                                                                                                                            | The only place that creates concrete classes                                                                       |
+
+| Data structure / algorithm                                | Code                                                                                  | Complexity                        | Used by                          |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------- | --------------------------------- | -------------------------------- |
+| LRU cache (hash map + doubly linked list, TTL)            | [`lruCache.ts`](src/algorithms/lruCache.ts)                                           | O(1) get / set / evict            | Event pages in `EventService`    |
+| Binary min-heap priority queue (Floyd heapify, `pushPop`) | [`minHeap.ts`](src/algorithms/minHeap.ts)                                             | O(log n) push / pop, O(n) heapify | Waitlist order, top-k best seats |
+| Sliding-window best adjacent seats with scoring           | [`bestSeats.ts`](src/algorithms/bestSeats.ts)                                         | O(seats + rows · log k)           | `GET /events/:id/best-seats`     |
+| Half-open time windows (hold expiry, check-in window)     | [`timeWindow.ts`](src/algorithms/timeWindow.ts)                                       | O(1)                              | Booking states, check-in         |
+| Binary search over occupancy steps                        | [`DemandPricingStrategy.ts`](src/modules/pricing/strategies/DemandPricingStrategy.ts) | O(log steps)                      | Demand pricing                   |
+
+## Testing
+
+- **Unit**: every service, State, Strategy and algorithm with fakes and a controllable clock; algorithms are checked against brute force / a reference implementation on thousands of random cases.
+- **HTTP**: the real Express app through Supertest with in-memory repositories (auth, catalogue, bookings, pricing, waitlist, tickets, notifications, OpenAPI coverage).
+- **Real MongoDB** (`*.mongo.test.ts`, MongoDB 7 service container in CI): unique indexes, races, TTLs.
+- **End to end** ([`tests/e2e/bookingFlow.mongo.test.ts`](tests/e2e/bookingFlow.mongo.test.ts)): the production container on a real HTTP server and MongoDB: sign-up and refresh-token reuse detection, venue and event, a Socket.io watcher, two buyers racing for the same seats, checkout, QR tickets, notifications, cancellation, background hold expiry, and two scanners racing at the door.
+- **Stack** ([`.github/workflows/stack.yml`](.github/workflows/stack.yml)): builds both Docker images, runs docker compose and books seats through the web app's nginx proxy.
+
+## Screenshots
+
+Captured from a running stack (`docker compose up`, then `npm run seed:demo`); English and Arabic (RTL) for each screen of the web app:
+
+| Screen                                              | Path                                                                                   |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| API reference (Swagger UI)                          | `/api/docs` - [docs/screenshots/api-reference.png](docs/screenshots/api-reference.png) |
+| Event list with search and filters                  | `/events`                                                                              |
+| Event details with prices and seat-map preview      | `/events/:id`                                                                          |
+| Seat picker with best-seats finder and live updates | `/events/:id/book`                                                                     |
+| Checkout with hold countdown                        | `/bookings/:id`                                                                        |
+| My tickets and a ticket with its QR code            | `/tickets`, `/tickets/:id`                                                             |
+| Organizer dashboard, event form, venue form         | `/organizer`, `/organizer/events/new`, `/organizer/venues/new`                         |
+| Organizer check-in screen                           | `/organizer/events/:id/check-in`                                                       |
+| Notifications                                       | `/notifications`                                                                       |
 
 ```
 src/
@@ -142,13 +254,14 @@ src/
   middleware/       request context, auth, role guard, rate limit, 404, error handler
   modules/<feature> routes · controller · service · repository · types · persistence/
   algorithms/       pure data structures and algorithms (LRU cache, time windows, min-heap, best seats)
+  docs/             OpenAPI document (generated from the Zod schemas) and the /api/docs routes
   realtime/         Socket.io gateway and the seat-status observer
   scripts/          one-off CLI scripts (seed:admin, seed:demo, db:indexes)
   shared/           errors, domain event bus, http envelope + validation, logger, time, utils
   app.ts            Express app factory
   container.ts      composition root
   server.ts         bootstrap + graceful shutdown
-tests/              unit/ · integration/ · helpers/
+tests/              unit/ · integration/ · e2e/ · helpers/
 ```
 
 ## Contributing
