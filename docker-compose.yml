@@ -1,0 +1,77 @@
+# EventSeat: the whole stack on one machine (MongoDB, API, web app).
+#
+#   git clone https://github.com/Alyeldin22/eventseat-api.git
+#   git clone https://github.com/Alyeldin22/eventseat-web.git   # next to the API
+#   cd eventseat-api
+#   cp .env.docker.example .env      # set the two secrets
+#   docker compose up --build -d --wait
+#
+# Web app: http://localhost:8080 (it proxies /api to the API, so cookies stay first-party)
+# API:     http://localhost:4000/api/v1 · reference at http://localhost:4000/api/docs
+
+name: eventseat
+
+x-api-environment: &api-environment
+  NODE_ENV: production
+  PORT: 4000
+  MONGODB_URI: mongodb://mongo:27017/eventseat
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
+  JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET (32+ characters) in .env}
+  TICKET_SIGNING_SECRET: ${TICKET_SIGNING_SECRET:?set TICKET_SIGNING_SECRET (32+ characters) in .env}
+  # Plain http on localhost; put TLS in front and set COOKIE_SECURE=true anywhere else.
+  COOKIE_SECURE: ${COOKIE_SECURE:-false}
+  COOKIE_SAME_SITE: ${COOKIE_SAME_SITE:-strict}
+
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ['CMD', 'mongosh', '--quiet', '--eval', 'db.runCommand({ ping: 1 }).ok']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Production runs with autoIndex off: create the (load-bearing) indexes once per release.
+  indexes:
+    build: .
+    image: eventseat-api:local
+    command: ['node', 'dist/scripts/syncIndexes.js']
+    environment: *api-environment
+    depends_on:
+      mongo:
+        condition: service_healthy
+    restart: 'no'
+
+  api:
+    build: .
+    image: eventseat-api:local
+    init: true
+    restart: unless-stopped
+    environment: *api-environment
+    ports:
+      - '${API_PORT:-4000}:4000'
+    depends_on:
+      mongo:
+        condition: service_healthy
+      indexes:
+        condition: service_completed_successfully
+
+  web:
+    build:
+      context: ${WEB_CONTEXT:-../eventseat-web}
+    image: eventseat-web:local
+    restart: unless-stopped
+    environment:
+      API_UPSTREAM: http://api:4000
+    ports:
+      - '${WEB_PORT:-8080}:80'
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  mongo-data:
