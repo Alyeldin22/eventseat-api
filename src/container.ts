@@ -14,7 +14,10 @@ import { AuthController } from './modules/auth/auth.controller.js';
 import { AuthService } from './modules/auth/auth.service.js';
 import { MongoRefreshTokenRepository } from './modules/auth/persistence/MongoRefreshTokenRepository.js';
 import { AccessTokenService } from './modules/auth/security/AccessTokenService.js';
-import { ScryptPasswordHasher } from './modules/auth/security/PasswordHasher.js';
+import {
+  type PasswordHasher,
+  ScryptPasswordHasher,
+} from './modules/auth/security/PasswordHasher.js';
 import { EventController } from './modules/events/event.controller.js';
 import { EventService } from './modules/events/event.service.js';
 import type { EventDetails } from './modules/events/event.types.js';
@@ -52,7 +55,7 @@ import { SeatStatusBroadcaster } from './realtime/SeatStatusBroadcaster.js';
 import { SocketGateway } from './realtime/SocketGateway.js';
 import { DomainEventBus } from './shared/events/DomainEventBus.js';
 import { createLogger } from './shared/logger/logger.js';
-import { systemClock } from './shared/time/clock.js';
+import { type Clock, systemClock } from './shared/time/clock.js';
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
 const HOUR_MS = 60 * 60 * 1_000;
@@ -62,6 +65,15 @@ const HOLD_SWEEP_BATCH_SIZE = 200;
 
 /** Every domain event in the app; each service publishes only its own slice. */
 export type DomainEvents = BookingEventMap & TicketEventMap & WaitlistEventMap;
+
+/**
+ * Seams for end-to-end tests that run the real wiring against a real database:
+ * a controllable clock, and a cheaper password hasher. Production passes nothing.
+ */
+export interface ContainerOverrides {
+  clock?: Clock;
+  passwordHasher?: PasswordHasher;
+}
 
 export interface Container extends AppDependencies {
   env: Env;
@@ -76,7 +88,8 @@ export interface Container extends AppDependencies {
  * Composition root: the only place that knows concrete implementations.
  * Everything else receives its collaborators through constructors.
  */
-export function createContainer(env: Env): Container {
+export function createContainer(env: Env, overrides: ContainerOverrides = {}): Container {
+  const clock = overrides.clock ?? systemClock;
   const logger = createLogger({
     level: env.LOG_LEVEL,
     pretty: env.NODE_ENV === 'development',
@@ -88,7 +101,7 @@ export function createContainer(env: Env): Container {
     autoIndex: env.NODE_ENV !== 'production',
   });
 
-  const healthService = new HealthService(database, systemClock);
+  const healthService = new HealthService(database, clock);
   const domainEvents = new DomainEventBus<DomainEvents>((error, type) => {
     logger.warn({ err: error, event: type }, 'domain event observer failed');
   });
@@ -103,9 +116,9 @@ export function createContainer(env: Env): Container {
   const authService = new AuthService(
     userRepository,
     new MongoRefreshTokenRepository(),
-    new ScryptPasswordHasher(),
+    overrides.passwordHasher ?? new ScryptPasswordHasher(),
     accessTokens,
-    systemClock,
+    clock,
     { refreshTokenTtlMs: env.REFRESH_TOKEN_TTL_DAYS * DAY_MS },
   );
 
@@ -116,23 +129,18 @@ export function createContainer(env: Env): Container {
     capacity: env.EVENT_CACHE_SIZE,
     ttlMs: env.EVENT_CACHE_TTL_SECONDS * 1_000,
   });
-  const eventService = new EventService(
-    eventRepository,
-    venueRepository,
-    systemClock,
-    eventDetailsCache,
-  );
+  const eventService = new EventService(eventRepository, venueRepository, clock, eventDetailsCache);
 
   const seatLockRepository = new MongoSeatLockRepository();
   const bookingRepository = new MongoBookingRepository();
-  const pricingService = new PricingService(eventRepository, seatLockRepository, systemClock);
+  const pricingService = new PricingService(eventRepository, seatLockRepository, clock);
   const bookingService = new BookingService(
     bookingRepository,
     seatLockRepository,
     eventRepository,
     venueRepository,
     pricingService,
-    systemClock,
+    clock,
     {
       holdTtlMs: env.HOLD_TTL_SECONDS * 1_000,
       maxSeatsPerHold: env.HOLD_MAX_SEATS,
@@ -144,7 +152,7 @@ export function createContainer(env: Env): Container {
     new MongoWaitlistRepository(),
     eventRepository,
     seatLockRepository,
-    systemClock,
+    clock,
     { offerTtlMs: env.WAITLIST_OFFER_TTL_MINUTES * MINUTE_MS, maxQuantity: env.HOLD_MAX_SEATS },
     domainEvents,
   );
@@ -155,14 +163,14 @@ export function createContainer(env: Env): Container {
     bookingRepository,
     ticketCodec,
     new QrCodeRenderer(),
-    systemClock,
+    clock,
     domainEvents,
   );
   const checkInService = new CheckInService(
     ticketRepository,
     eventRepository,
     ticketCodec,
-    systemClock,
+    clock,
     { opensBeforeMs: env.CHECK_IN_OPENS_HOURS_BEFORE * HOUR_MS },
     domainEvents,
   );
@@ -171,7 +179,7 @@ export function createContainer(env: Env): Container {
   const notificationService = new NotificationService(
     new MongoNotificationRepository(),
     realtime,
-    systemClock,
+    clock,
   );
 
   // Observers of domain events (Observer pattern).
@@ -184,7 +192,7 @@ export function createContainer(env: Env): Container {
     venueRepository,
     seatLockRepository,
     pricingService,
-    systemClock,
+    clock,
     env.HOLD_MAX_SEATS,
   );
   const holdExpiry = new HoldExpiryJob(bookingService, logger, {
@@ -209,7 +217,7 @@ export function createContainer(env: Env): Container {
       users: new UserController(new UserService(userRepository)),
       venues: new VenueController(venueService),
       events: new EventController(eventService),
-      bookings: new BookingController(bookingService, systemClock),
+      bookings: new BookingController(bookingService, clock),
       seating: new SeatingController(bestSeatsService, pricingService),
       waitlist: new WaitlistController(waitlistService),
       tickets: new TicketController(ticketService),
