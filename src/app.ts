@@ -2,6 +2,8 @@ import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express, { type Express } from 'express';
 import helmet from 'helmet';
+import { docsRoutes, DOCS_PATH } from './docs/docs.routes.js';
+import { buildOpenApiDocument } from './docs/openapi.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { notFoundHandler } from './middleware/notFound.js';
 import { REQUEST_ID_HEADER, requestContext } from './middleware/requestContext.js';
@@ -9,6 +11,7 @@ import { apiRouter, type Controllers, type Guards } from './routes.js';
 import type { Logger } from './shared/logger/logger.js';
 
 export const API_PREFIX = '/api/v1';
+export const API_VERSION = '1.0.0';
 
 /** Everything the HTTP layer needs, already constructed by the container. */
 export interface AppDependencies {
@@ -41,6 +44,10 @@ export function createApp({ logger, corsOrigins, controllers, guards }: AppDepen
   app.use(cookieParser());
 
   app.use(API_PREFIX, apiRouter(controllers, guards));
+  app.use(
+    DOCS_PATH,
+    docsRoutes(buildOpenApiDocument({ basePath: API_PREFIX, version: API_VERSION })),
+  );
 
   app.use(notFoundHandler);
   app.use(errorHandler(logger));
