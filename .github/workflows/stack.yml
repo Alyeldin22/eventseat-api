@@ -1,0 +1,82 @@
+name: Stack
+
+# Builds both images and runs the whole stack with docker compose, then walks
+# a buyer through the API via the web app's nginx proxy.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: stack-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  compose:
+    name: docker compose smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    env:
+      WEB_CONTEXT: ./eventseat-web
+      JWT_ACCESS_SECRET: stack-ci-access-secret-that-is-at-least-32-characters
+      TICKET_SIGNING_SECRET: stack-ci-ticket-secret-that-is-at-least-32-characters
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check out the web app next to the API
+        uses: actions/checkout@v4
+        with:
+          repository: Alyeldin22/eventseat-web
+          path: eventseat-web
+
+      - name: Build and start (waits for every healthcheck)
+        run: docker compose up --build --detach --wait --wait-timeout 300
+
+      - name: Smoke test
+        run: |
+          set -euo pipefail
+          WEB=http://localhost:8080
+          curl -fsS $WEB/ | grep -q '<es-root'
+          curl -fsS $WEB/api/v1/health/ready | grep -q '"status":"ready"'
+          curl -fsS http://localhost:4000/api/docs/openapi.json | grep -q '"openapi":"3.1.0"'
+
+          # Sign up as an organizer through the proxy and keep the refresh cookie.
+          TOKEN=$(curl -fsS -c cookies.txt -H 'Content-Type: application/json' \
+            -d '{"name":"Stack Test","email":"stack@test.dev","password":"Passw0rd1","role":"ORGANIZER"}' \
+            $WEB/api/v1/auth/register | jq -r '.data.accessToken')
+          test -n "$TOKEN" && test "$TOKEN" != null
+          curl -fsS -b cookies.txt -X POST $WEB/api/v1/auth/refresh | jq -e '.data.accessToken' > /dev/null
+
+          VENUE=$(curl -fsS -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+            -d '{"name":"Stack Hall","city":"Cairo","address":"Downtown","layout":{"type":"FLAT","rows":2,"seatsPerRow":4}}' \
+            $WEB/api/v1/venues | jq -r '.data.id')
+          STARTS=$(date -u -d '+10 days' +%Y-%m-%dT18:00:00Z)
+          ENDS=$(date -u -d '+10 days' +%Y-%m-%dT21:00:00Z)
+          EVENT=$(curl -fsS -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+            -d "{\"title\":\"Stack Night\",\"category\":\"CONCERT\",\"venueId\":\"$VENUE\",\"startsAt\":\"$STARTS\",\"endsAt\":\"$ENDS\",\"pricing\":{\"currency\":\"EGP\",\"tiers\":{\"STANDARD\":10000}},\"publish\":true}" \
+            $WEB/api/v1/events | jq -r '.data.id')
+
+          BOOKING=$(curl -fsS -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+            -d "{\"eventId\":\"$EVENT\",\"seatIds\":[\"FLR-A-1\",\"FLR-A-2\"]}" \
+            $WEB/api/v1/bookings | jq -r '.data.id')
+          curl -fsS -H "Authorization: Bearer $TOKEN" -X POST $WEB/api/v1/bookings/$BOOKING/confirm \
+            | jq -e '.data.status == "CONFIRMED"'
+          curl -fsS -H "Authorization: Bearer $TOKEN" $WEB/api/v1/bookings/$BOOKING/tickets \
+            | jq -e '.data | length == 2'
+
+          # Socket.io handshake through nginx (long-polling transport).
+          curl -fsS "$WEB/api/v1/realtime/?EIO=4&transport=polling" | grep -q '"sid"'
+
+      - name: Logs
+        if: always()
+        run: docker compose logs --no-color
+
+      - name: Tear down
+        if: always()
+        run: docker compose down --volumes
