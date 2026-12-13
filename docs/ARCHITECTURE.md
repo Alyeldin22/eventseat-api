@@ -244,12 +244,34 @@ WaitlistService ────┘                       ├─▶ TicketIssuer ─
 - **Check-in.** `POST /events/:id/check-in { code }` for the event's organizer or an admin, from `CHECK_IN_OPENS_HOURS_BEFORE` before the start until the end (a `timeWindow` check). Admission is a conditional update `VALID → CHECKED_IN`, so two scanners at two doors can never admit the same ticket. Each rejection has its own code: `TICKET_INVALID`, `TICKET_NOT_FOUND`, `TICKET_WRONG_EVENT`, `TICKET_ALREADY_CHECKED_IN` (with the time), `TICKET_VOID`, `CHECK_IN_CLOSED` (with the window). Responses include door totals.
 - **Notifications.** Stored as a type plus plain parameters (never a sentence), so the web app renders them in the reader's language: `BOOKING_CONFIRMED`, `BOOKING_CANCELLED` (confirmed bookings only; releasing your own hold is not news), `HOLD_EXPIRED`, `WAITLIST_OFFER`, `TICKET_CHECKED_IN`. Each is pushed to the user's open tabs and kept for 90 days (TTL index); the feed returns `meta.unread` for the badge.
 
+## API reference (OpenAPI)
+
+- `src/docs/openapi.ts` builds an OpenAPI 3.1 document once at start-up; `src/docs/docs.routes.ts` serves it at `/api/docs/openapi.json` and Swagger UI at `/api/docs` (same origin, so the default Helmet CSP holds).
+- **No drift by construction**: request bodies and query parameters come from the Zod schemas the controllers validate with (`src/docs/jsonSchema.ts`, `z.toJSONSchema` with `io: 'input'`, dates as `date-time`). Response shapes mirror the public types.
+- **Error contract**: each operation lists the `error.code`s it can return, grouped by their HTTP status from `ERROR_HTTP_STATUS`; validation, auth and role errors are added from the operation's access level.
+- `tests/integration/openapi.test.ts` validates the document with `@apidevtools/swagger-parser`, checks that every `ErrorCode` is documented, and calls every documented operation to prove it is routed.
+
+## Deployment
+
+```mermaid
+flowchart LR
+  B[Browser] --> V[Vercel: Angular build<br/>rewrite /api → API]
+  B -.->|Socket.io| API
+  V --> API[API container<br/>Dockerfile, non-root]
+  API --> M[(MongoDB Atlas)]
+  R[Release step:<br/>syncIndexes.js] --> M
+```
+
+- `Dockerfile`: multi-stage (deps → build → runtime), production dependencies only, runs as `node`, `HEALTHCHECK` on readiness. One-off tasks run from the same image (`node dist/scripts/syncIndexes.js`, `seedAdmin.js`, `seedDemo.js`).
+- `docker-compose.yml`: MongoDB, a one-shot `indexes` job, the API (starts after the job succeeds) and the web app (unprivileged nginx serving the build and proxying `/api` with WebSocket upgrades). The `Stack` workflow runs it in CI and books seats through the proxy.
+- Production notes (Atlas, container hosts, Vercel rewrites vs. a sibling API subdomain, cookies, scaling out with the Socket.io Redis adapter): [DEPLOYMENT.md](DEPLOYMENT.md).
+
 ## Design patterns
 
 | Pattern                                                          | Where                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Status              |
 | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
 | Singleton (DB connection only)                                   | `src/infrastructure/database/MongoConnection.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | Implemented (Day 1) |
-| Dependency injection / composition root                          | `src/container.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | Implemented (Day 1) |
+| Dependency injection / composition root                          | `src/container.ts` (`ContainerOverrides` lets the end-to-end test swap in a controllable clock and a cheap password hasher)                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | Implemented (Day 1) |
 | Repository                                                       | `src/modules/users/user.repository.ts` → `persistence/MongoUserRepository.ts`; `src/modules/auth/refreshToken.repository.ts` → `persistence/MongoRefreshTokenRepository.ts`; `src/modules/venues/venue.repository.ts`, `src/modules/events/event.repository.ts`, `src/modules/bookings/booking.repository.ts`, `src/modules/bookings/seatLock.repository.ts`, `src/modules/waitlist/waitlist.repository.ts`, `src/modules/tickets/ticket.repository.ts` and `src/modules/notifications/notification.repository.ts` → `persistence/Mongo*Repository.ts` (in-memory fakes in `tests/helpers/`) | Implemented (Day 2) |
 | Factory (venue / seat-map layouts)                               | `src/modules/venues/layouts/SeatLayoutFactory.ts` (builders: `TheaterLayoutBuilder.ts`, `StadiumLayoutBuilder.ts`, `FlatLayoutBuilder.ts`)                                                                                                                                                                                                                                                                                                                                                                                                                                                   | Implemented (Day 3) |
 | State (booking lifecycle Held → Confirmed → Cancelled / Expired) | `src/modules/bookings/state/` (`BookingState.ts` base, `HeldState.ts`, `ConfirmedState.ts`, `CancelledState.ts`, `ExpiredState.ts`, lookup in `index.ts`); applied by `src/modules/bookings/booking.service.ts`                                                                                                                                                                                                                                                                                                                                                                              | Implemented (Day 4) |
@@ -268,6 +290,10 @@ Each lives in its own pure, unit-tested module under `src/algorithms/`.
 | Binary min-heap priority queue (waitlist)       | `src/algorithms/minHeap.ts`    | Implemented (Day 5): waitlist order and offers, top-k best seats            |
 
 ## Testing
+
+- `tests/e2e/bookingFlow.mongo.test.ts` - the production wiring (`createContainer`) on a real HTTP server and MongoDB: sign-up and refresh-token reuse detection, organizer venue and event, a Socket.io watcher receiving `HELD` then `SOLD`, two buyers racing for overlapping seats (exactly one wins), checkout, QR tickets, notifications, cancellation voiding tickets, the background sweep expiring an abandoned hold, and two door scanners racing for one ticket.
+- `tests/integration/openapi.test.ts` - the API reference is valid OpenAPI 3.1 and every documented operation is routed.
+- `.github/workflows/stack.yml` - builds both images, runs docker compose and smoke-tests a booking through the web app's proxy.
 
 - `tests/unit/**` - pure logic with fakes (`tests/helpers/fakes.ts`).
 - `tests/integration/app.test.ts` - the real Express app through Supertest.
