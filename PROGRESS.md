@@ -1,5 +1,18 @@
 # Progress log
 
+## 2026-12-13 - Day 7: polish and ship
+
+**Built**
+
+- API: end-to-end test of the whole booking journey on the production container (`createContainer`, now with clock and password-hasher overrides), a real HTTP server, Socket.io and MongoDB: sign-up and refresh-token reuse detection, venue and event, two buyers racing for overlapping seats, live `HELD`/`SOLD` pushes, checkout, QR tickets, notifications, cancellation, background hold expiry and two scanners racing at the door.
+- OpenAPI 3.1 reference at `/api/docs` (Swagger UI) and `/api/docs/openapi.json`: request bodies and query parameters generated from the controllers' Zod schemas, every operation with its exact error codes; validated in tests, and every documented operation proven to be routed.
+- Docker: multi-stage non-root API image with a readiness healthcheck; `docker-compose.yml` with MongoDB, a one-shot index job, the API and the web app. New `Stack` workflow builds both images, runs compose and books seats through the web proxy.
+- Deployment notes (`docs/DEPLOYMENT.md`): Vercel for the web app, the API on a container host with MongoDB Atlas, why not serverless, cookies and CORS per topology, scaling out (Redis adapter, sticky sessions), production checklist.
+- READMEs completed: architecture and booking sequence diagrams, pattern and algorithm index with links, testing overview, screenshots list (API reference screenshot included). Both repos released as 1.0.0.
+- Web: Dockerfile with unprivileged nginx (SPA fallback, long-lived caching for hashed files, security headers, `/api` and WebSocket proxy) smoke-tested in CI; `vercel.json`; Socket.io falls back to long-polling behind proxies that cannot upgrade.
+
+**Next**: the 7-day roadmap is complete. Possible follow-ups: deploy (Vercel + a container host + Atlas), the Socket.io Redis adapter for several API instances, payments, and Playwright UI tests.
+
 ## 2026-12-12 - Day 6: real time, QR tickets, check-in and notifications
 
 **Built**
