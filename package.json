@@ -1,6 +1,6 @@
 {
   "name": "eventseat-api",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "description": "EventSeat REST API: event ticketing with seat holds, waitlists and dynamic pricing.",
   "license": "MIT",
