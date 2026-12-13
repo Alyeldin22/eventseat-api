@@ -198,7 +198,8 @@ describe.runIf(uri)('booking flow end to end (real MongoDB, real container)', ()
     const found = await http().get(`${API}/events?q=end-to-end`).expect(200);
     expect((found.body.data as { id: string }[]).map((e) => e.id)).toEqual([eventId]);
     const details = await http().get(`${API}/events/${eventId}`).expect(200);
-    expect(details.body.data.status).toBe('PUBLISHED');
+    expect(details.body.data.event.status).toBe('PUBLISHED');
+    expect(details.body.data.venue.capacity).toBe(6);
   });
 
   it('streams seat changes to watchers over Socket.io', async () => {
